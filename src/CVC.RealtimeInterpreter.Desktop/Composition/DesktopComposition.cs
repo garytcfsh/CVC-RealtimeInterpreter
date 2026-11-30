@@ -9,6 +9,7 @@ using CVC.RealtimeInterpreter.Desktop.ViewModels;
 using CVC.RealtimeInterpreter.Desktop.Views;
 using CVC.RealtimeInterpreter.Core.Providers.OpenAi;
 using CVC.RealtimeInterpreter.Core.Transcripts;
+using CVC.RealtimeInterpreter.Desktop.Services;
 using System.Net.Http;
 
 namespace CVC.RealtimeInterpreter.Desktop.Composition;
@@ -40,10 +41,11 @@ internal static class DesktopComposition
         AudioInputController audioInput = new(new WindowsAudioInputBackend(), settings.AudioInputDeviceId);
         WindowsProviderCredentialStore credentials = new();
         OpenAiLiveServiceFactory liveServices = new(credentials, ApiHttp);
+        LiveAudioTranscriptionTest transcriptionTest = new(liveServices);
         LiveInterpretationSession session = new(audioInput, liveServices,
             new TraditionalChineseNormalizer());
         MainViewModel viewModel = new(settings, store, locations, loadError, audioInput, credentials, session,
-            new LiveAiSettingsChecker(liveServices));
+            new LiveAiSettingsChecker(liveServices), new AudioFileSttTester(transcriptionTest));
         MainWindow window = new(viewModel, new DesktopPageProvider(viewModel));
         application.MainWindow = window;
         window.Show();

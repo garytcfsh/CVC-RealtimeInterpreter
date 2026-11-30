@@ -7,6 +7,7 @@ using CVC.RealtimeInterpreter.Core.Configuration;
 using CVC.RealtimeInterpreter.Core.Audio;
 using CVC.RealtimeInterpreter.Core.Transcripts;
 using CVC.RealtimeInterpreter.Core.Providers;
+using CVC.RealtimeInterpreter.Desktop.Services;
 
 namespace CVC.RealtimeInterpreter.Desktop.ViewModels;
 
@@ -20,7 +21,8 @@ public partial class MainViewModel : ObservableObject
 
     public MainViewModel(AppSettings settings, ISettingsStore settingsStore, IStorageLocations locations, string? error,
         AudioInputController? audioInput = null, IProviderCredentialStore? credentials = null,
-        LiveInterpretationSession? liveSession = null, LiveAiSettingsChecker? settingsChecker = null)
+        LiveInterpretationSession? liveSession = null, LiveAiSettingsChecker? settingsChecker = null,
+        AudioFileSttTester? audioFileSttTester = null)
     {
         this.settings = settings;
         this.settingsStore = settingsStore;
@@ -41,7 +43,7 @@ public partial class MainViewModel : ObservableObject
                     Providers = configuration
                 };
                 UpdateSettings();
-            }, UseChinese, settingsChecker);
+            }, UseChinese, settingsChecker, audioFileSttTester);
         InitializeLiveSession(liveSession);
     }
 

@@ -1,6 +1,7 @@
 using System.Windows.Controls;
 using System.Windows;
 using System.ComponentModel;
+using Microsoft.Win32;
 using CVC.RealtimeInterpreter.Desktop.ViewModels;
 
 namespace CVC.RealtimeInterpreter.Desktop.Views.Pages;
@@ -49,5 +50,20 @@ public partial class AiSettingsPage : Page
     {
         await providers.RemoveKeyCommand.ExecuteAsync(null);
         ClearKeyEditor();
+    }
+
+    private async void TestAudioStt_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFileDialog dialog = new()
+        {
+            Title = providers.TestAudioSttLabel,
+            Filter = "Audio files (*.m4a;*.mp3;*.wav;*.wma;*.aac)|*.m4a;*.mp3;*.wav;*.wma;*.aac|All files (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            await providers.TestAudioSttCommand.ExecuteAsync(dialog.FileName);
+        }
     }
 }

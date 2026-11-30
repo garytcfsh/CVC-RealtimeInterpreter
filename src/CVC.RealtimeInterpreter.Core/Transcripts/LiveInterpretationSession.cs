@@ -578,6 +578,11 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
 
     private void OnAudio(ReadOnlySpan<byte> data, AudioInputFormat format)
     {
+        if (data.IsEmpty)
+        {
+            return;
+        }
+
         Channel<byte[]>? channel = Volatile.Read(ref acceptingAudio);
         if (channel is null)
         {

@@ -2,6 +2,8 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CVC.RealtimeInterpreter.Core.Providers;
+using CVC.RealtimeInterpreter.Core.Transcripts;
+using CVC.RealtimeInterpreter.Desktop.Services;
 
 namespace CVC.RealtimeInterpreter.Desktop.ViewModels;
 
@@ -10,6 +12,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
     private readonly IProviderCredentialStore credentials;
     private readonly Action<ProviderConfiguration> save;
     private readonly LiveAiSettingsChecker? settingsChecker;
+    private readonly AudioFileSttTester? audioFileSttTester;
     private readonly Dictionary<Guid, (CancellationTokenSource Cancellation, Task Task)> keyWrites = [];
     private readonly SemaphoreSlim keyGate = new(1, 1);
     private readonly HashSet<Guid> storedKeys = [];
@@ -19,11 +22,13 @@ public partial class ProviderSettingsViewModel : ObservableObject
     private bool shuttingDown;
 
     public ProviderSettingsViewModel(ProviderConfiguration state, IProviderCredentialStore credentials,
-        Action<ProviderConfiguration> save, bool useChinese, LiveAiSettingsChecker? settingsChecker = null)
+        Action<ProviderConfiguration> save, bool useChinese, LiveAiSettingsChecker? settingsChecker = null,
+        AudioFileSttTester? audioFileSttTester = null)
     {
         this.credentials = credentials;
         this.save = save;
         this.settingsChecker = settingsChecker;
+        this.audioFileSttTester = audioFileSttTester;
         State = state;
         chinese = useChinese;
         Assignments = ProviderCatalog.Roles.Select(role => new ServiceAssignmentViewModel(role, SetAssignment)).ToArray();
@@ -96,6 +101,10 @@ public partial class ProviderSettingsViewModel : ObservableObject
     public string CheckSettingsNotice => chinese
         ? "測試會連線語音辨識服務，並傳送短句至翻譯服務；翻譯請求可能產生少量 API 費用。語音生成尚未測試。"
         : "Testing connects to speech recognition and sends a short text to translation; the translation request may incur a small API charge. Speech generation is not tested.";
+    public string TestAudioSttLabel => chinese ? "選音檔測試 STT" : "Test STT with audio file";
+    public string TestAudioSttNotice => chinese
+        ? "音檔會傳送至所選語音辨識服務。支援常見音訊格式，限 2 分鐘、30 MB；不會傳送至翻譯服務。可能產生 API 費用。"
+        : "The audio file is sent to the selected speech recognition service. Common audio formats up to 2 minutes and 30 MB are supported. It is not sent to translation. API charges may apply.";
     public string ModelsLabel => chinese ? "模型與能力" : "Models and capabilities";
     public string AddModelLabel => chinese ? "新增模型" : "Add model";
     public string RemoveModelLabel => chinese ? "移除模型" : "Remove model";
@@ -118,6 +127,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
             nameof(Heading), nameof(AssignmentsHeading), nameof(NameLabel), nameof(EndpointLabel), nameof(ConnectionLabel),
             nameof(ApiKeyLabel), nameof(KeyStatus), nameof(AddLabel), nameof(DeleteLabel), nameof(RemoveKeyLabel),
             nameof(CheckSettingsLabel), nameof(CheckSettingsNotice),
+            nameof(TestAudioSttLabel), nameof(TestAudioSttNotice),
             nameof(ModelsLabel), nameof(AddModelLabel), nameof(RemoveModelLabel), nameof(ModelIdLabel), nameof(StreamingLabel),
             nameof(TranslationLabel), nameof(SpeechLabel), nameof(AssignmentHelp), nameof(ModelHelp)
         })
@@ -194,6 +204,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEditable));
         OnPropertyChanged(nameof(CanManage));
         CheckSettingsCommand.NotifyCanExecuteChanged();
+        TestAudioSttCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnProfileNameChanged(string value) => UpdateProfile();
@@ -289,6 +300,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
     }
 
     private bool CanCheckSettings => !Busy && !shuttingDown && settingsChecker is not null;
+    private bool CanTestAudioStt => !Busy && !shuttingDown && audioFileSttTester is not null;
 
     [RelayCommand(CanExecute = nameof(CanCheckSettings))]
     private async Task CheckSettingsAsync()
@@ -348,6 +360,52 @@ public partial class ProviderSettingsViewModel : ObservableObject
             _ => chinese ? "無法連線至服務。請檢查網路與服務網址。" : "The service could not be reached. Check the network and endpoint."
         };
         return chinese ? $"{service}設定測試失敗：{explanation}" : $"{service} settings test failed: {explanation}";
+    }
+
+    [RelayCommand(CanExecute = nameof(CanTestAudioStt))]
+    private async Task TestAudioSttAsync(string filePath)
+    {
+        if (audioFileSttTester is null || string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        Busy = true;
+        Status = chinese ? "正在以即時語音辨識測試音檔…" : "Testing audio with live speech recognition…";
+        try
+        {
+            await FlushCredentialsAsync();
+            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(90));
+            string transcript = await audioFileSttTester.TranscribeAsync(State, filePath, timeout.Token);
+            Status = (chinese ? "STT 測試成功：" : "STT test succeeded: ") + transcript;
+        }
+        catch (LiveAiException exception)
+        {
+            Status = GetCheckFailureMessage(exception);
+        }
+        catch (AudioFileSttException exception)
+        {
+            Status = exception.Failure switch
+            {
+                AudioFileSttFailure.MissingFile => chinese ? "找不到音檔，請重新選取。" : "Audio file not found. Select it again.",
+                AudioFileSttFailure.FileTooLarge => chinese ? "音檔超過 30 MB 限制。" : "The audio file exceeds the 30 MB limit.",
+                AudioFileSttFailure.DurationUnsupported => chinese ? "音檔長度必須大於 0 且不超過 2 分鐘。" : "Audio must be longer than zero and no more than 2 minutes.",
+                AudioFileSttFailure.NoSpeech => chinese ? "服務未回傳辨識文字；請確認音檔含有清楚語音。" : "The service returned no transcript. Check that the file contains clear speech.",
+                _ => chinese ? "無法解碼此音檔格式。" : "This audio format could not be decoded."
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            Status = chinese ? "音檔測試逾時，請稍後重試。" : "The audio test timed out. Try again later.";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Status = chinese ? "無法讀取此音檔。" : "The audio file could not be read.";
+        }
+        finally
+        {
+            Busy = false;
+        }
     }
 
     [RelayCommand]

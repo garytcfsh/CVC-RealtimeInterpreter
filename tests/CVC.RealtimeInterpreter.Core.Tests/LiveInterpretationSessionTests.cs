@@ -248,6 +248,17 @@ public sealed class LiveInterpretationSessionTests
         Assert.Empty(f.Connection.Frames);
     }
 
+    [Fact]
+    public async Task Empty_audio_frames_are_not_sent_to_the_provider()
+    {
+        await using Fixture f = await Fixture.CreateAsync();
+        await f.StartAsync();
+        f.Backend.Source!.EmitEmpty();
+        f.Backend.Source.Emit(2);
+        await UntilAsync(() => f.Connection.Frames.Any(frame => frame.Length == 2 && frame[0] == 2));
+        Assert.Single(f.Connection.Frames);
+    }
+
     private static async Task UntilAsync(Func<bool> condition)
     {
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(3));
@@ -423,6 +434,8 @@ public sealed class LiveInterpretationSessionTests
         public event Action<AudioInputFailure?>? Stopped { add { } remove { } }
         public void Emit(byte marker, AudioInputFormat? format = null) => DataAvailable?.Invoke([marker, 0],
             format ?? new(24000, 1, 16, AudioSampleEncoding.Pcm));
+        public void EmitEmpty() => DataAvailable?.Invoke(ReadOnlySpan<byte>.Empty,
+            new(24000, 1, 16, AudioSampleEncoding.Pcm));
         public Task StartAsync() => Task.CompletedTask;
         public Task StopAsync() => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
