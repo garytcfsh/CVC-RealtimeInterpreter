@@ -4,13 +4,22 @@ using System.Windows;
 using CVC.RealtimeInterpreter.Core.Configuration;
 using CVC.RealtimeInterpreter.Core.Audio;
 using CVC.RealtimeInterpreter.Core.Platforms.Windows;
+using CVC.RealtimeInterpreter.Core.Providers;
 using CVC.RealtimeInterpreter.Desktop.ViewModels;
 using CVC.RealtimeInterpreter.Desktop.Views;
+using CVC.RealtimeInterpreter.Core.Providers.OpenAi;
+using CVC.RealtimeInterpreter.Core.Transcripts;
+using System.Net.Http;
 
 namespace CVC.RealtimeInterpreter.Desktop.Composition;
 
 internal static class DesktopComposition
 {
+    private static readonly HttpClient ApiHttp = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
+
     public static async Task StartAsync(Application application)
     {
         IStorageLocations locations = new WindowsStorageLocations();
@@ -29,7 +38,12 @@ internal static class DesktopComposition
         }
 
         AudioInputController audioInput = new(new WindowsAudioInputBackend(), settings.AudioInputDeviceId);
-        MainViewModel viewModel = new(settings, store, locations, loadError, audioInput, new WindowsProviderCredentialStore());
+        WindowsProviderCredentialStore credentials = new();
+        OpenAiLiveServiceFactory liveServices = new(credentials, ApiHttp);
+        LiveInterpretationSession session = new(audioInput, liveServices,
+            new TraditionalChineseNormalizer());
+        MainViewModel viewModel = new(settings, store, locations, loadError, audioInput, credentials, session,
+            new LiveAiSettingsChecker(liveServices));
         MainWindow window = new(viewModel, new DesktopPageProvider(viewModel));
         application.MainWindow = window;
         window.Show();

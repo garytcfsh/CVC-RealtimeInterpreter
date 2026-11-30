@@ -12,6 +12,8 @@ using System.Windows.Threading;
 using CVC.RealtimeInterpreter.Core.Configuration;
 using CVC.RealtimeInterpreter.Core.Audio;
 using CVC.RealtimeInterpreter.Core.Providers;
+using CVC.RealtimeInterpreter.Core.Transcripts;
+using CVC.RealtimeInterpreter.Core.Platforms.Windows;
 using CVC.RealtimeInterpreter.Desktop.ViewModels;
 using CVC.RealtimeInterpreter.Desktop.Views;
 using Wpf.Ui.Controls;
@@ -25,6 +27,20 @@ internal static class PreviewRenderer
     {
         directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
+        TraditionalChineseNormalizer normalizer = new();
+        foreach (var (source, expected) in new[]
+        {
+            ("欢迎 Jesus。", "歡迎 Jesus。"),
+            ("欢迎大家来到今天的主日礼拜。", "歡迎大家來到今天的主日禮拜。"),
+            ("Jesus & John 3:16", "Jesus & John 3:16"),
+            (string.Empty, string.Empty)
+        })
+        {
+            if (normalizer.Normalize(source) != expected)
+            {
+                throw new InvalidOperationException("Traditional Chinese conversion changed or appended unexpected characters.");
+            }
+        }
 
         foreach (ThemePreference theme in new[] { ThemePreference.Light, ThemePreference.Dark })
         {
@@ -55,6 +71,13 @@ internal static class PreviewRenderer
                 InterfaceLanguage.TraditionalChinese, 24, providerTab: true);
             await RenderAsync(directory, theme, new Size(900, 620), 2,
                 InterfaceLanguage.TraditionalChinese, 24, providerTab: true, providerModels: true);
+            foreach (string state in new[] { "live", "live-reconnecting", "live-quota", "live-missing-key" })
+            {
+                await RenderAsync(directory, theme, new Size(1280, 850), 0,
+                    InterfaceLanguage.English, 24, audioState: state);
+            }
+            await RenderAsync(directory, theme, new Size(900, 620), 0,
+                InterfaceLanguage.TraditionalChinese, 24, audioState: "live");
         }
     }
 
@@ -92,10 +115,18 @@ internal static class PreviewRenderer
         PreviewSettingsStore store = new(settings);
         PreviewAudioBackend backend = new();
         PreviewProviderCredentialStore credentials = new();
+        bool live = audioState?.StartsWith("live", StringComparison.Ordinal) == true;
+        PreviewLiveServices liveServices = new()
+        {
+            PreparationFailure = audioState == "live-missing-key" ? LiveAiFailure.MissingKey : null,
+            TranslationFailure = audioState == "live-quota" ? LiveAiFailure.QuotaExceeded : null
+        };
         await using AudioInputController audioInput = new(backend, settings.AudioInputDeviceId);
+        await using LiveInterpretationSession? liveSession = live
+            ? new(audioInput, liveServices, new TraditionalChineseNormalizer(), reconnectDelay: TimeSpan.FromHours(1)) : null;
         await audioInput.RefreshAsync();
         MainViewModel viewModel = new(settings, store,
-            new PreviewStorageLocations(), null, audioInput, credentials);
+            new PreviewStorageLocations(), null, audioInput, credentials, liveSession);
         viewModel.LoadPreviewCommand.Execute(null);
         if (audioState is not null)
         {
@@ -114,6 +145,19 @@ internal static class PreviewRenderer
             }
 
             await viewModel.StartAudioCommand.ExecuteAsync(null);
+            if (live && audioState != "live-missing-key")
+            {
+                liveServices.Transcription.Emit(new(Guid.NewGuid(), 1, "欢迎大家来到今天的主日礼拜。", true, null));
+                liveServices.Transcription.Emit(new(Guid.NewGuid(), 1, "今天我们一起思想如何在生活中彼此扶持", false, null));
+                await WaitForLiveAsync(() => viewModel.Segments.Count == 2 &&
+                    (audioState == "live-quota" ? liveSession!.Snapshot.TranslationFailure is not null :
+                        viewModel.Segments.All(segment => segment.English != "…")));
+                if (audioState == "live-reconnecting")
+                {
+                    liveServices.Transcription.Fail();
+                    await WaitForLiveAsync(() => liveSession!.Snapshot.State == LiveSessionState.Reconnecting && viewModel.Segments.Count == 1);
+                }
+            }
             if (audioState == "disconnected")
             {
                 backend.Devices.RemoveAll(device => device.Id == settings.AudioInputDeviceId);
@@ -139,7 +183,7 @@ internal static class PreviewRenderer
 
         if (!window.NavigateTo(page == 0 ? typeof(SettingsPage) : typeof(HomePage)) ||
             !window.NavigateTo(requestedPage) ||
-            viewModel.Segments.Count != (audioState is null ? 3 : 0) || viewModel.IsSettingsPage != (page != 0) ||
+            viewModel.Segments.Count != (live ? audioState == "live-missing-key" ? 3 : audioState == "live-reconnecting" ? 1 : 2 : audioState is null ? 3 : 0) || viewModel.IsSettingsPage != (page != 0) ||
             viewModel.IsAiSettingsPage != (page == 2))
         {
             throw new InvalidOperationException("Navigation did not preserve page/session state.");
@@ -172,6 +216,41 @@ internal static class PreviewRenderer
         content.UpdateLayout();
 
         NavigationView navigation = (NavigationView)window.FindName("RootNavigation");
+
+        if (live && audioState == "live")
+        {
+            HomePage home = (HomePage)pageProvider.GetPage(typeof(HomePage))!;
+            ScrollViewer scroller = (ScrollViewer)home.FindName("TranscriptScroller");
+            for (int index = 0; index < 16; index++)
+            {
+                liveServices.Transcription.Emit(new(Guid.NewGuid(), 1, "歡迎大家來到今天的主日禮拜。", true, null));
+            }
+
+            await WaitForLiveAsync(() => viewModel.Segments.Count == 18);
+            await SettleLayoutAsync(content);
+            if (scroller.ScrollableHeight <= 0 || Math.Abs(scroller.VerticalOffset - scroller.ScrollableHeight) > 2)
+            {
+                throw new InvalidOperationException("Live text must scroll within the transcript viewport and follow the newest sentence.");
+            }
+
+            scroller.ScrollToTop();
+            await SettleLayoutAsync(content);
+            liveServices.Transcription.Emit(new(Guid.NewGuid(), 1, "歡迎大家來到今天的主日禮拜。", true, null));
+            await WaitForLiveAsync(() => viewModel.Segments.Count == 19);
+            await SettleLayoutAsync(content);
+            if (scroller.VerticalOffset > 2)
+            {
+                throw new InvalidOperationException("Reading history must pause automatic following.");
+            }
+
+            if (viewModel.Segments[0].Mandarin != "歡迎大家來到今天的主日禮拜。" ||
+                viewModel.CanStartAudio || !viewModel.CanStopAudio || viewModel.CanLoadPreview)
+            {
+                throw new InvalidOperationException("Live processing must normalize Traditional Chinese and protect the session controls.");
+            }
+
+            Console.WriteLine("PASS: simulated live pipeline, Traditional Chinese conversion, final/partial pairs, session controls, auto-follow, and history scrolling.");
+        }
 
         if (theme == ThemePreference.Light && size.Width == 1280 && page == 1 &&
             language == InterfaceLanguage.English)
@@ -293,6 +372,17 @@ internal static class PreviewRenderer
         }
 
         return count;
+    }
+
+    private static async Task WaitForLiveAsync(Func<bool> condition)
+    {
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        while (!condition())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+
+        await Application.Current.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
     }
 
     private static async Task WaitForNavigationLayoutAsync(FrameworkElement content, NavigationViewItem home, bool collapsed)

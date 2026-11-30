@@ -3,8 +3,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    ScrollViewer.CanContentScroll="False"
     Background="Transparent"
     Foreground="{DynamicResource WindowTextBrush}">
+    <Page.Resources>
+        <BooleanToVisibilityConverter
+            x:Key="BoolVisibility" />
+    </Page.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition
@@ -50,6 +55,15 @@
                     Command="{Binding StopAudioCommand}" />
             </WrapPanel>
             <ui:TextBlock
+                Text="{Binding LiveStatus}"
+                TextWrapping="Wrap"
+                Margin="0,0,0,8" />
+            <ui:Button
+                Content="{Binding RetryAiLabel}"
+                Command="{Binding RetryAiCommand}"
+                Visibility="{Binding ShowRetryAi, Converter={StaticResource BoolVisibility}}"
+                Margin="0,0,0,8" />
+            <ui:TextBlock
                 Text="{Binding AudioStatus}"
                 TextWrapping="Wrap"
                 Margin="0,0,0,12" />
@@ -87,15 +101,6 @@
             </Border>
             <WrapPanel
                 Margin="0,0,0,20">
-                <ui:Button
-                    Content="{Binding PreviewButton}"
-                    Appearance="Primary"
-                    Command="{Binding LoadPreviewCommand}"
-                    Margin="0,0,8,8" />
-                <ui:Button
-                    Content="{Binding ClearButton}"
-                    Command="{Binding ClearPreviewCommand}"
-                    Margin="0,0,8,8" />
                 <ui:Button
                     Content="{Binding ReturnToLiveLabel}"
                     Click="ReturnToLive_Click"

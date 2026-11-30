@@ -9,7 +9,8 @@ public sealed record TranscriptionUpdate(
     int Revision,
     string Text,
     bool IsFinal,
-    double? Confidence);
+    double? Confidence,
+    long? SourceOrder = null);
 
 public sealed record TranslationResult(
     Guid SegmentId,

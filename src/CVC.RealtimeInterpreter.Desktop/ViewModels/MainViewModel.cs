@@ -19,7 +19,8 @@ public partial class MainViewModel : ObservableObject
     private bool savePending;
 
     public MainViewModel(AppSettings settings, ISettingsStore settingsStore, IStorageLocations locations, string? error,
-        AudioInputController? audioInput = null, IProviderCredentialStore? credentials = null)
+        AudioInputController? audioInput = null, IProviderCredentialStore? credentials = null,
+        LiveInterpretationSession? liveSession = null, LiveAiSettingsChecker? settingsChecker = null)
     {
         this.settings = settings;
         this.settingsStore = settingsStore;
@@ -40,7 +41,8 @@ public partial class MainViewModel : ObservableObject
                     Providers = configuration
                 };
                 UpdateSettings();
-            }, UseChinese);
+            }, UseChinese, settingsChecker);
+        InitializeLiveSession(liveSession);
     }
 
     public ProviderSettingsViewModel Providers
@@ -122,10 +124,8 @@ public partial class MainViewModel : ObservableObject
     public string GeneralLabel => UseChinese ? "一般" : "General";
     public string AiLabel => "AI";
     public string PreviewNotice => UseChinese
-        ? "目前僅支援音訊擷取，尚未連接轉錄與翻譯。音訊不會儲存或上傳。"
-        : "Audio capture only — transcription and translation are not connected yet. Audio is never saved or uploaded.";
-    public string PreviewButton => UseChinese ? "載入範例文字" : "Load sample text";
-    public string ClearButton => UseChinese ? "清除範例" : "Clear sample";
+        ? "開始後，音訊會傳送至所選的語音辨識服務，文字會傳送至翻譯服務。音訊不會儲存；文字目前僅保留在此視窗，尚未自動儲存。"
+        : "Start sends audio to your speech recognition provider and text to your translation provider. Audio is not recorded. Transcripts currently remain in this window and are not saved yet.";
     public string ReturnToLiveLabel => UseChinese ? "返回最新句子" : "Return to live";
     public string StartLabel => UseChinese ? "開始" : "Start";
     public string StopLabel => UseChinese ? "停止" : "Stop";
@@ -139,12 +139,12 @@ public partial class MainViewModel : ObservableObject
     public string StaleLabel => UseChinese ? "過期語音門檻（秒）" : "Stale audio threshold (seconds)";
     public string StorageLabel => UseChinese ? "資料儲存位置" : "Data location";
     public string ProviderNotice => UseChinese
-        ? "可設定供應商及模型；即時 AI 服務尚未連接，不會傳送請求或產生費用。"
-        : "Configure providers and models here. Live AI services are not connected yet; no requests or charges are generated.";
+        ? "即時語音辨識目前支援 OpenAI gpt-live-transcribe；翻譯支援 OpenAI 或相容的 Chat Completions 服務。Azure 與語音輸出尚未連接。變更會在下一次開始時套用。"
+        : "Live speech recognition currently supports OpenAI gpt-live-transcribe; translation supports OpenAI or compatible Chat Completions services. Azure and speech output are not connected yet. Changes apply on the next Start.";
     public string SaveNotice => UseChinese ? "設定會自動儲存。" : "Settings save automatically.";
     public string EmptyNotice => audioSnapshot.State == AudioInputState.Capturing
-        ? UseChinese ? "音訊擷取中；轉錄功能尚未連接。" : "Audio capture is active; transcription is not connected yet."
-        : UseChinese ? "載入範例以檢視雙語排列。" : "Load sample text to preview the bilingual layout.";
+        ? UseChinese ? "聆聽中，等待說話…" : "Listening; waiting for speech…"
+        : UseChinese ? "選擇輸入並設定 AI 服務後按開始。" : "Choose an input, configure AI services, then Start.";
 
     partial void OnThemeChanged(ThemePreference value)
     {
@@ -160,7 +160,7 @@ public partial class MainViewModel : ObservableObject
         foreach (string name in new[]
         {
             nameof(UseChinese), nameof(CurrentPageTitle), nameof(HomeLabel), nameof(LiveTitle), nameof(SettingsTitle), nameof(PreviewNotice),
-            nameof(PreviewButton), nameof(ClearButton), nameof(ReturnToLiveLabel), nameof(StartLabel),
+            nameof(ReturnToLiveLabel), nameof(StartLabel),
             nameof(StopLabel), nameof(ModeLabel), nameof(StageOneLabel), nameof(StageTwoLabel),
             nameof(ThemeLabel), nameof(LanguageLabel), nameof(TextSizeLabel), nameof(VoiceLabel),
             nameof(StaleLabel), nameof(StorageLabel), nameof(ProviderNotice), nameof(SaveNotice), nameof(EmptyNotice),
@@ -268,7 +268,7 @@ public partial class MainViewModel : ObservableObject
             "讓我們一起禱告…", "Let us pray together…", false, IsCurrent: true));
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanLoadPreview))]
     private void ClearPreview()
     {
         Segments.Clear();

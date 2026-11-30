@@ -9,6 +9,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
 {
     private readonly IProviderCredentialStore credentials;
     private readonly Action<ProviderConfiguration> save;
+    private readonly LiveAiSettingsChecker? settingsChecker;
     private readonly Dictionary<Guid, (CancellationTokenSource Cancellation, Task Task)> keyWrites = [];
     private readonly SemaphoreSlim keyGate = new(1, 1);
     private readonly HashSet<Guid> storedKeys = [];
@@ -18,10 +19,11 @@ public partial class ProviderSettingsViewModel : ObservableObject
     private bool shuttingDown;
 
     public ProviderSettingsViewModel(ProviderConfiguration state, IProviderCredentialStore credentials,
-        Action<ProviderConfiguration> save, bool useChinese)
+        Action<ProviderConfiguration> save, bool useChinese, LiveAiSettingsChecker? settingsChecker = null)
     {
         this.credentials = credentials;
         this.save = save;
+        this.settingsChecker = settingsChecker;
         State = state;
         chinese = useChinese;
         Assignments = ProviderCatalog.Roles.Select(role => new ServiceAssignmentViewModel(role, SetAssignment)).ToArray();
@@ -90,6 +92,10 @@ public partial class ProviderSettingsViewModel : ObservableObject
     public string AddLabel => chinese ? "新增供應商" : "Add provider";
     public string DeleteLabel => chinese ? "刪除供應商" : "Delete provider";
     public string RemoveKeyLabel => chinese ? "移除金鑰" : "Remove key";
+    public string CheckSettingsLabel => chinese ? "測試設定" : "Test settings";
+    public string CheckSettingsNotice => chinese
+        ? "測試會連線語音辨識服務，並傳送短句至翻譯服務；翻譯請求可能產生少量 API 費用。語音生成尚未測試。"
+        : "Testing connects to speech recognition and sends a short text to translation; the translation request may incur a small API charge. Speech generation is not tested.";
     public string ModelsLabel => chinese ? "模型與能力" : "Models and capabilities";
     public string AddModelLabel => chinese ? "新增模型" : "Add model";
     public string RemoveModelLabel => chinese ? "移除模型" : "Remove model";
@@ -111,6 +117,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
         {
             nameof(Heading), nameof(AssignmentsHeading), nameof(NameLabel), nameof(EndpointLabel), nameof(ConnectionLabel),
             nameof(ApiKeyLabel), nameof(KeyStatus), nameof(AddLabel), nameof(DeleteLabel), nameof(RemoveKeyLabel),
+            nameof(CheckSettingsLabel), nameof(CheckSettingsNotice),
             nameof(ModelsLabel), nameof(AddModelLabel), nameof(RemoveModelLabel), nameof(ModelIdLabel), nameof(StreamingLabel),
             nameof(TranslationLabel), nameof(SpeechLabel), nameof(AssignmentHelp), nameof(ModelHelp)
         })
@@ -186,6 +193,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsEditable));
         OnPropertyChanged(nameof(CanManage));
+        CheckSettingsCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnProfileNameChanged(string value) => UpdateProfile();
@@ -199,7 +207,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
             next.Validate();
             State = next;
             save(next);
-            Status = string.Empty;
+            Status = chinese ? "設定已變更，請重新測試。" : "Settings changed; test them again.";
             Refresh(select);
             return true;
         }
@@ -280,6 +288,68 @@ public partial class ProviderSettingsViewModel : ObservableObject
         }
     }
 
+    private bool CanCheckSettings => !Busy && !shuttingDown && settingsChecker is not null;
+
+    [RelayCommand(CanExecute = nameof(CanCheckSettings))]
+    private async Task CheckSettingsAsync()
+    {
+        if (settingsChecker is null)
+        {
+            return;
+        }
+
+        Busy = true;
+        Status = chinese ? "正在測試語音辨識與翻譯設定…" : "Testing speech recognition and translation settings…";
+        try
+        {
+            await FlushCredentialsAsync();
+            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
+            await settingsChecker.CheckAsync(State, timeout.Token);
+            Status = chinese
+                ? "語音辨識與翻譯設定測試成功。語音生成未測試。"
+                : "Speech recognition and translation settings passed. Speech generation was not tested.";
+        }
+        catch (LiveAiException exception)
+        {
+            Status = GetCheckFailureMessage(exception);
+        }
+        catch (OperationCanceledException)
+        {
+            Status = chinese
+                ? "測試逾時。請檢查網路與服務網址，再重試。"
+                : "The test timed out. Check the network and service endpoint, then try again.";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Status = chinese
+                ? "無法讀取已儲存的 API 金鑰。請重新輸入金鑰後再測試。"
+                : "The saved API key could not be read. Enter the key again and retest.";
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    private string GetCheckFailureMessage(LiveAiException exception)
+    {
+        string service = exception.Role == ProviderCapability.Translation
+            ? (chinese ? "翻譯" : "Translation")
+            : (chinese ? "語音辨識" : "Speech recognition");
+        string explanation = exception.Failure switch
+        {
+            LiveAiFailure.MissingSelection => chinese ? "尚未選擇供應商或模型。" : "No provider or model is selected.",
+            LiveAiFailure.MissingKey => chinese ? "尚未儲存此供應商的 API 金鑰。" : "No API key is saved for this provider.",
+            LiveAiFailure.UnsupportedProvider => chinese ? "目前尚未支援此供應商或模型。" : "This provider or model is not supported yet.",
+            LiveAiFailure.Authentication => chinese ? "金鑰或帳戶權限無效。" : "The key or account access was rejected.",
+            LiveAiFailure.QuotaExceeded => chinese ? "帳戶額度不足。" : "The account quota is exhausted.",
+            LiveAiFailure.RateLimited => chinese ? "服務要求降低請求頻率，請稍後重試。" : "The service rate limit was reached; retry later.",
+            LiveAiFailure.InvalidRequest => chinese ? "服務拒絕此設定。請檢查模型、服務網址及帳戶權限。" : "The service rejected this configuration. Check the model, endpoint, and account access.",
+            _ => chinese ? "無法連線至服務。請檢查網路與服務網址。" : "The service could not be reached. Check the network and endpoint."
+        };
+        return chinese ? $"{service}設定測試失敗：{explanation}" : $"{service} settings test failed: {explanation}";
+    }
+
     [RelayCommand]
     private void AddModel()
     {
@@ -353,6 +423,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
             return;
         }
 
+        Status = chinese ? "設定已變更，請重新測試。" : "Settings changed; test them again.";
         Guid id = SelectedProfile.Id;
         if (keyWrites.TryGetValue(id, out var previous))
         {
@@ -375,7 +446,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
             {
                 await credentials.WriteKeyAsync(id, key);
                 storedKeys.Add(id);
-                Status = string.Empty;
+                Status = chinese ? "設定已變更，請重新測試。" : "Settings changed; test them again.";
                 OnPropertyChanged(nameof(KeyStatus));
             }
             finally

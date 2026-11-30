@@ -67,6 +67,7 @@ public sealed class WindowsAudioInputBackend : IAudioInputBackend
             recorder = new WasapiRecorderBuilder()
                 .WithDevice(device)
                 .WithBufferLength(50)
+                .WithFormat(new WaveFormat(24000, 16, 1))
                 .Build();
             return new WindowsCaptureSource(device, recorder);
         }

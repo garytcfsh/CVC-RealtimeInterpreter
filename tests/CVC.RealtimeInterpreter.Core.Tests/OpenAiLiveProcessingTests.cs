@@ -1,0 +1,281 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using CVC.RealtimeInterpreter.Core.Audio;
+using CVC.RealtimeInterpreter.Core.Providers;
+using CVC.RealtimeInterpreter.Core.Providers.OpenAi;
+using Xunit;
+
+namespace CVC.RealtimeInterpreter.Core.Tests;
+
+public sealed class OpenAiLiveProcessingTests
+{
+    [Fact]
+    public void Speech_turns_commit_after_a_pause_or_four_seconds_and_clear_silence()
+    {
+        SpeechTurnDetector detector = new();
+        byte[] speech = Pcm(2400, 1000);
+        Assert.Equal(SpeechTurnAction.Continue, detector.Observe(speech));
+        Assert.True(detector.HasUncommittedSpeech);
+        Assert.Equal(SpeechTurnAction.Commit, detector.Observe(new byte[24000]));
+        Assert.False(detector.HasUncommittedSpeech);
+        Assert.Equal(SpeechTurnAction.ClearSilence, detector.Observe(new byte[48000]));
+        for (int index = 0; index < 39; index++)
+        {
+            Assert.Equal(SpeechTurnAction.Continue, detector.Observe(speech));
+        }
+
+        Assert.Equal(SpeechTurnAction.Commit, detector.Observe(speech));
+        Assert.Throws<ArgumentException>(() => detector.Observe([1]));
+    }
+
+    [Fact]
+    public async Task Realtime_configures_client_turn_detection_and_preserves_revision_identity_and_source_order()
+    {
+        FakeTransport transport = new();
+        await using OpenAiRealtimeTranscription service = new(new("wss://example.test/v1/realtime?intent=transcription"),
+            "synthetic-key", "gpt-live-transcribe", transport);
+        await service.ConnectAsync(CancellationToken.None);
+        using JsonDocument configuration = JsonDocument.Parse(transport.Sent[0]);
+        JsonElement input = configuration.RootElement.GetProperty("session").GetProperty("audio").GetProperty("input");
+        Assert.Equal(24000, input.GetProperty("format").GetProperty("rate").GetInt32());
+        Assert.Equal(JsonValueKind.Null, input.GetProperty("turn_detection").ValueKind);
+        Assert.Equal("zh-tw", input.GetProperty("transcription").GetProperty("languages")[0].GetString());
+
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(2));
+        await using var reader = service.ReadUpdatesAsync(timeout.Token).GetAsyncEnumerator();
+        transport.Emit("""{"type":"input_audio_buffer.committed","item_id":"first"}""");
+        transport.Emit("""{"type":"input_audio_buffer.committed","item_id":"second"}""");
+        transport.Emit("""{"type":"conversation.item.input_audio_transcription.delta","item_id":"second","delta":"感謝 Jesus"}""");
+        Assert.True(await reader.MoveNextAsync());
+        TranscriptionUpdate partial = reader.Current;
+        Assert.False(partial.IsFinal);
+        Assert.Equal(2, partial.SourceOrder);
+        transport.Emit("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"second","transcript":"感謝 Jesus。"}""");
+        Assert.True(await reader.MoveNextAsync());
+        Assert.Equal(partial.SegmentId, reader.Current.SegmentId);
+        Assert.Equal(2, reader.Current.Revision);
+        Assert.True(reader.Current.IsFinal);
+        Assert.Null(reader.Current.Confidence);
+        transport.Emit("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"first","transcript":"第一句。"}""");
+        Assert.True(await reader.MoveNextAsync());
+        Assert.Equal(1, reader.Current.SourceOrder);
+    }
+
+    [Fact]
+    public async Task Stop_commits_pending_speech_and_waits_for_final_transcript()
+    {
+        FakeTransport transport = new();
+        await using OpenAiRealtimeTranscription service = new(new("wss://example.test/realtime"), "synthetic", "gpt-live-transcribe", transport);
+        await service.ConnectAsync(CancellationToken.None);
+        await service.AppendAsync(Pcm(2400, 1000), CancellationToken.None);
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(2));
+        Task complete = service.CompleteInputAsync(timeout.Token);
+        Assert.False(complete.IsCompleted);
+        Assert.Contains(transport.Sent, json => json.Contains("input_audio_buffer.commit"));
+        transport.Emit("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"one","transcript":"阿們。"}""");
+        await complete;
+        List<TranscriptionUpdate> updates = [];
+        await foreach (TranscriptionUpdate update in service.ReadUpdatesAsync(timeout.Token))
+        {
+            updates.Add(update);
+        }
+
+        Assert.Single(updates);
+        Assert.True(updates[0].IsFinal);
+    }
+
+    [Fact]
+    public async Task Provider_error_is_a_safe_code_without_the_response_or_key()
+    {
+        FakeTransport transport = new();
+        await using OpenAiRealtimeTranscription service = new(new("wss://example.test/realtime"), "synthetic-secret", "gpt-live-transcribe", transport);
+        await service.ConnectAsync(CancellationToken.None);
+        transport.Emit("""{"type":"error","error":{"code":"insufficient_quota","param":"session.audio.input.format.rate","message":"synthetic-secret private response"}}""");
+        LiveAiException error = await Assert.ThrowsAsync<LiveAiException>(async () =>
+        {
+            await foreach (var _ in service.ReadUpdatesAsync(CancellationToken.None))
+            {
+            }
+        });
+        Assert.Equal(LiveAiFailure.QuotaExceeded, error.Failure);
+        Assert.Equal("insufficient_quota", error.DiagnosticCode);
+        Assert.Equal("session.audio.input.format.rate", error.DiagnosticParameter);
+        Assert.DoesNotContain("synthetic-secret", error.ToString());
+    }
+
+    [Fact]
+    public async Task Translation_preserves_identity_and_uses_American_English_instructions_without_confidence()
+    {
+        FakeHttp handler = new(HttpStatusCode.OK, """{"choices":[{"message":{"content":" Welcome to worship. "}}]}""");
+        using HttpClient http = new(handler);
+        OpenAiTranslationService service = new(http, new("https://example.test/v1/chat/completions"), "synthetic-secret", "gpt-4.1");
+        Guid id = Guid.NewGuid();
+        TranslationResult result = await service.TranslateAsync(new(id, 3, "歡迎參加禮拜。", true, null));
+        Assert.Equal(id, result.SegmentId);
+        Assert.Equal(3, result.Revision);
+        Assert.Equal("Welcome to worship.", result.Text);
+        Assert.Null(result.Confidence);
+        Assert.Equal("Bearer synthetic-secret", handler.Authorization);
+        using JsonDocument request = JsonDocument.Parse(handler.Body!);
+        Assert.False(request.RootElement.GetProperty("store").GetBoolean());
+        Assert.Contains("American English", request.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
+        Assert.DoesNotContain("synthetic-secret", handler.Body);
+    }
+
+    [Theory]
+    [InlineData(401, "not json", LiveAiFailure.Authentication)]
+    [InlineData(429, "{\"error\":{\"code\":\"insufficient_quota\"}}", LiveAiFailure.QuotaExceeded)]
+    [InlineData(429, "{}", LiveAiFailure.RateLimited)]
+    [InlineData(500, "temporarily unavailable", LiveAiFailure.Network)]
+    [InlineData(400, "{}", LiveAiFailure.InvalidRequest)]
+    public async Task Translation_maps_errors_without_exposing_provider_bodies(int status, string body, LiveAiFailure expected)
+    {
+        using HttpClient http = new(new FakeHttp((HttpStatusCode)status, body));
+        OpenAiTranslationService service = new(http, new("https://example.test/v1/chat/completions"), "secret", "model");
+        LiveAiException error = await Assert.ThrowsAsync<LiveAiException>(() =>
+            service.TranslateAsync(new(Guid.NewGuid(), 1, "中文", true, null)));
+        Assert.Equal(expected, error.Failure);
+        Assert.DoesNotContain("secret", error.ToString());
+    }
+
+    [Fact]
+    public async Task Factory_requires_only_STT_and_translation_keys_and_constructs_the_Realtime_endpoint()
+    {
+        FakeCredentials credentials = new()
+        {
+            Key = "synthetic"
+        };
+        using HttpClient http = new(new FakeHttp(HttpStatusCode.OK, "{}"));
+        FakeTransport transport = new();
+        OpenAiLiveServiceFactory factory = new(credentials, http, () => transport);
+        ProviderConfiguration configuration = Assigned();
+        PreparedLiveAiServices prepared = await factory.PrepareAsync(configuration, CancellationToken.None);
+        Assert.Equal(1, credentials.Reads);
+        Assert.Null(configuration.SpeechGeneration);
+        await using ILiveTranscriptionConnection connection = prepared.CreateTranscription();
+        await connection.ConnectAsync(CancellationToken.None);
+        Assert.Equal("wss://api.openai.com/v1/realtime?intent=transcription", transport.Endpoint!.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task Factory_rejects_missing_keys_and_unsupported_adapters_before_network_use()
+    {
+        FakeCredentials credentials = new();
+        using HttpClient http = new(new FakeHttp(HttpStatusCode.OK, "{}"));
+        OpenAiLiveServiceFactory factory = new(credentials, http);
+        LiveAiException missing = await Assert.ThrowsAsync<LiveAiException>(() => factory.PrepareAsync(Assigned(), CancellationToken.None));
+        Assert.Equal(LiveAiFailure.MissingKey, missing.Failure);
+        LiveAiException unassigned = await Assert.ThrowsAsync<LiveAiException>(() => factory.PrepareAsync(new(), CancellationToken.None));
+        Assert.Equal(LiveAiFailure.MissingSelection, unassigned.Failure);
+        ProviderConfiguration configuration = Assigned();
+        ProviderProfile azure = configuration.Profiles[1] with
+        {
+            Endpoint = "https://example.test"
+        };
+        configuration = configuration with
+        {
+            Profiles = [configuration.Profiles[0], azure],
+            Stt = new(azure.Id, "standard-realtime")
+        };
+        LiveAiException unsupported = await Assert.ThrowsAsync<LiveAiException>(() => factory.PrepareAsync(configuration, CancellationToken.None));
+        Assert.Equal(LiveAiFailure.UnsupportedProvider, unsupported.Failure);
+        Assert.Equal(1, credentials.Reads);
+    }
+
+    private static ProviderConfiguration Assigned()
+    {
+        ProviderConfiguration configuration = ProviderCatalog.CreateDefaults();
+        Guid id = configuration.Profiles[0].Id;
+        return configuration with
+        {
+            Stt = new(id, "gpt-live-transcribe"),
+            Translation = new(id, "gpt-4.1")
+        };
+    }
+
+    private static byte[] Pcm(int samples, short level)
+    {
+        byte[] pcm = new byte[samples * 2];
+        for (int index = 0; index < samples; index++)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(index * 2), level);
+        }
+
+        return pcm;
+    }
+
+    private sealed class FakeTransport : IRealtimeTransport
+    {
+        private readonly Channel<string> inbound = Channel.CreateUnbounded<string>();
+        public List<string> Sent { get; } = [];
+        public Uri? Endpoint
+        {
+            get; private set;
+        }
+        public Task ConnectAsync(Uri endpoint, string key, CancellationToken token)
+        {
+            Endpoint = endpoint;
+            return Task.CompletedTask;
+        }
+
+        public Task SendAsync(string message, CancellationToken token)
+        {
+            Sent.Add(message);
+            if (message.Contains("session.update"))
+            {
+                Emit("""{"type":"session.updated"}""");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public void Emit(string message) => inbound.Writer.TryWrite(message);
+        public async Task<string> ReceiveAsync(CancellationToken token) => await inbound.Reader.ReadAsync(token);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class FakeHttp(HttpStatusCode status, string responseBody) : HttpMessageHandler
+    {
+        public string? Authorization
+        {
+            get; private set;
+        }
+        public string? Body
+        {
+            get; private set;
+        }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Authorization = request.Headers.Authorization?.ToString();
+            Body = await request.Content!.ReadAsStringAsync(token);
+            return new(status)
+            {
+                Content = new StringContent(responseBody, Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
+    private sealed class FakeCredentials : IProviderCredentialStore
+    {
+        public string? Key
+        {
+            get; set;
+        }
+        public int Reads
+        {
+            get; private set;
+        }
+        public Task<string?> ReadKeyAsync(Guid providerId)
+        {
+            Reads++;
+            return Task.FromResult(Key);
+        }
+
+        public Task<bool> HasKeyAsync(Guid providerId) => Task.FromResult(Key is not null);
+        public Task WriteKeyAsync(Guid providerId, string key) => Task.CompletedTask;
+        public Task DeleteKeyAsync(Guid providerId) => Task.CompletedTask;
+    }
+}

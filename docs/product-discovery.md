@@ -148,6 +148,10 @@ The final goal is Mandarin audio input and English audio output, with a bilingua
 - Pre-entered Bible references can be resolved to appropriate texts, subject to access, rights, and implementation validation.
 - Candidate AI providers can support the intended workflow; this remains unvalidated on church speech. Windows capture and a live input meter exist, but actual church mixer/driver validation remains outstanding.
 
+### Implementation status — live AI increment
+
+The user authorized live AI processing while preparing their own API key. Stage 1 now connects the selected OpenAI live STT and OpenAI/compatible translation assignments to the Windows recording input and bilingual history. This is an implementation increment, not confirmation of all outstanding product choices. Stage 2, automatic Scripture substitution, Chrome capture, continuous transcript saving/recovery, and exports remain pending. Initial phrase thresholds, partial-request throttling, and provider/model access must be validated on real church speech; the eight-second and 90% targets have not been proven. See `README.md` for setup, supported adapter limits, and a manual validation checklist.
+
 ## Trade-offs and Superseded Choices
 
 - More speech context improves translation but adds delay. Partial text supports fast display; audio waits for finalization.

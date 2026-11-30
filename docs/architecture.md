@@ -96,7 +96,7 @@ The selected endpoint ID is an optional setting, compatible with existing schema
 
 Audio callbacks expose short-lived spans and explicit PCM/float format metadata. `AudioSignalMeter` computes peak magnitude without retaining sample buffers, supporting little-endian PCM 8/16/24/32-bit and float 32/64-bit. Desktop polls measurements at 10 Hz and displays a logarithmic level bar, separately indicating packet arrival, silence, and absent packets. Arrival expires after one second. Each source has its own meter so Stop, device loss/replacement, and late callbacks cannot leave a stale reading. Invalid formats/nonfinite samples show an unavailable level rather than claiming silence.
 
-This capture-only milestone has no audio queue, recording, upload, or AI calls; packets are discarded after measurement. Home clearly identifies this limitation, and starting capture clears synthetic preview text. Future provider integration must bridge callbacks to bounded processing without blocking capture. Real mixer/driver validation remains necessary; deterministic diagnostics use fake devices and do not open microphones.
+The live Stage 1 session bridges these callbacks to a bounded provider queue without blocking capture for network I/O. It uploads audio only during an active connected run and does not save recordings. Home identifies the cloud-processing and in-memory-transcript limits. Real mixer/driver validation remains necessary; deterministic diagnostics use fake devices/providers and do not open microphones or call paid APIs.
 
 ## Replaceable Service Boundaries
 
@@ -106,7 +106,7 @@ The following interface names are illustrative; finalize signatures during imple
 | --- | --- | --- |
 | Input | `IAudioCaptureSource` | Device/browser capture, audio frames, and source status |
 | Output | `IAudioPlayback` | Selected-device playback, immediate stop, and disconnection status |
-| Recognition | `ITranscriptionService` | Partial/final Mandarin segments and available confidence information |
+| Recognition | `ILiveTranscriptionConnection` | Streaming audio, explicit finalization, partial/final Mandarin segments |
 | Translation | `ITranslationService` | English results associated with source segment IDs |
 | Synthesis | `ISpeechSynthesisService` | Generate audio from finalized approved text and selected voice |
 | Scripture | `IScriptureTextSource`, `IScriptureMatcher` | Resolve permitted texts and identify pre-entered readings |
@@ -121,12 +121,12 @@ Confidence reporting is optional, including any associated highlighting. A provi
 
 ## Provider Configuration and Service Assignments — Specification
 
-Provider configuration, independent assignments, validation, and secure credential storage are implemented. Live AI calls and runtime adapter creation remain pending.
+Provider configuration, independent assignments, validation, secure credential storage, and the first Stage 1 runtime adapters are implemented. Azure and speech-generation runtime adapters remain pending.
 
 - Include built-in providers and allow users to add providers in settings.
 - Associate providers with capability tags, including STT, translation, and speech generation as applicable.
 - Settings → AI contains WPF-UI tabs for Service assignments and Provider connections. Each service independently selects a provider and model; connection credentials are shared when roles reuse a profile.
-- Keep provider configuration, capability metadata, and role assignment separate from WPF views and provider SDK objects. Desktop presents and edits configuration; Core validates and resolves profile/model choices. Binding those choices to live service implementations is the next integration step.
+- Keep provider configuration, capability metadata, and role assignment separate from WPF views and provider SDK objects. Desktop presents and edits configuration; Core validates/resolves profile/model choices and creates supported live implementations through `ILiveAiServiceFactory`.
 - Store provider credentials through the credential abstraction rather than exportable configuration. Configuration transfer includes non-secret provider settings and assignments; handling unsupported/missing adapters on the destination remains open.
 
 ### Confirmed Modeling and Current Implementation
@@ -135,16 +135,16 @@ Separate a connection/API type, saved connection profile, and role assignment. `
 
 Built-in configuration templates are OpenAI and Azure Speech; user-added profiles can choose OpenAI, Azure Speech, or OpenAI-compatible formats. No role is assigned by default. Known model capability metadata is constrained by the catalog; custom model capabilities are explicitly user-declared and unverified. Azure identifiers `standard-realtime` and `neural-tts` represent service-default families rather than deployment names. Catalog examples are configuration aids, not selected providers or proven church-speech quality. Model/workflow references: [OpenAI realtime STT](https://developers.openai.com/api/docs/models/gpt-live-transcribe), [GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1), [speech-generation workflow](https://developers.openai.com/api/docs/guides/text-to-speech), and [Azure Speech SDK](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-sdk).
 
-Settings automatically save valid edits; incomplete new profiles can have a blank endpoint and unselected model. Core rejects incompatible, duplicate, or dangling assignments. Removing an assigned provider/model requires clearing its assignments first. Endpoints use HTTPS or loopback HTTP and cannot contain embedded credentials, query parameters, or fragments. Supported connection formats are the confirmed initial scope; loadable plugins are deferred.
+Settings automatically save valid edits; incomplete new profiles can have a blank endpoint and unselected model. Core rejects incompatible, duplicate, or dangling assignments. Removing an assigned provider/model requires clearing its assignments first. Endpoints use HTTPS or loopback HTTP and cannot contain embedded credentials, query parameters, or fragments. `LiveAiSettingsChecker` provides an explicit preflight that connects speech recognition and submits a short translation request; this may incur a small provider charge and does not check speech generation. Supported connection formats are the confirmed initial scope; loadable plugins are deferred.
 
 `WindowsProviderCredentialStore` implements `IProviderCredentialStore` using Windows Credential Manager. Keys are scoped to the signed-in Windows user and profile GUID, separate from shared ProgramData settings. Password input is debounced per profile, errors are shown, and pending writes are awaited on close. Switching providers clears the secret editor without reading saved keys back into the UI. Removing a key is explicit; deleting a removable profile deletes its current user's key. Other Windows users' credentials are not managed by this profile deletion. See the [Credential Manager API](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew).
 
 ### Open Provider Design Questions
 
-- Live adapter implementation, API compatibility, account/model availability, church-speech quality, and additional provider templates.
+- Additional live adapters, API compatibility, account/model availability, church-speech quality, and additional provider templates.
 - Additional authentication fields, model discovery, and verification of custom-model capability declarations.
-- Changing assignments during future AI sessions and importing unavailable adapters. Current capture-only sessions do not use these assignments.
-- Stage-specific credential validation, role-specific retry/recovery, and whether any automatic provider fallback is desired.
+- Importing unavailable adapters and Stage 2 configuration transitions. Stage 1 prepares a snapshot on Start; changes apply to the next Start or explicit Retry.
+- Stage 2 credential validation and playback recovery. Stage 1 validates required roles independently; no automatic provider fallback is implemented or confirmed.
 
 ## Session Ownership and Data Flow
 
@@ -220,6 +220,20 @@ Keep interaction rules in ViewModels/Core. Code-behind may handle view-only conc
 Pin stable package versions. Record formatting rules in tooling configuration when implementation starts; review XAML attribute layout explicitly if tooling cannot enforce it.
 
 ## Verification and Outstanding Technical Choices
+
+### Stage 1 implementation increment
+
+`LiveInterpretationSession` in Core owns the capture-to-provider lifecycle and immutable transcript updates. Desktop composes `OpenAiLiveServiceFactory`, the Windows credential store, a redirect-disabled shared HTTP client, and `TraditionalChineseNormalizer`; the view dispatches changes without blocking Core's state lock. A run freezes prepared provider/model/key choices. Settings remain editable and apply at the next Start; explicit Retry reconnects with newly read credentials while retaining history.
+
+The initial live STT adapter uses OpenAI `gpt-live-transcribe` over a transcription WebSocket. Translation uses Chat Completions (OpenAI or compatible endpoints). Azure profiles and speech-generation contracts remain configuration/extensibility boundaries, not connected adapters. Stage 1 validates STT and translation only. Account/model availability is checked by the service response; no paid startup probe is made.
+
+Windows WASAPI requests PCM16 mono at 24 kHz. The capture callback copies at most twelve packets into a bounded channel; it never blocks for network I/O. Overflow invalidates the attempt and reconnects rather than growing a backlog. No packets are accepted during reconnect. Client turn detection uses 500 ms quiet/four-second maximum phrases with an initial RMS threshold; the timing/linguistic quality needs real-audio validation. STT deltas retain sentence identity; commit-event source order prevents out-of-order completions from reordering history. Windows normalization enforces Traditional Chinese without changing spoken English words.
+
+One translation worker coalesces pending revisions by sentence in a bounded queue. Partial requests are throttled to 700 ms per sentence; final revisions replace queued partials. Late partial translations cannot overwrite a finalized pair. Translation failures preserve source text and mark unavailable English. Authentication/quota/rate-limit/configuration errors pause translation requests until Retry; transient failures allow later live text without replaying missed history. There is no automatic provider fallback. STT connectivity retries with capped backoff; terminal errors await user Retry.
+
+Stop rejects capture packets immediately, stops the device, and gives provider/translation finalization at most five seconds. Timeout cancels work, removes unfinished source pairs, and marks incomplete translations unavailable. Manual device switching stops the run and retains history; reconnecting hardware alone does not start capture. Session text remains in memory only in this increment. Continuous saving/recovery, exports, TTS, Chrome capture, Scripture matching, and global shortcuts remain unimplemented product requirements.
+
+Adapters use typed safe error codes and do not expose provider response bodies, authorization headers, or source text in diagnostics. Fake transports, HTTP handlers, and capture sources test protocol configuration, partial/final races, ordering, failure isolation, reconnect/outage behavior, and Stop. Native WPF previews use only fake services/keys and also exercise the real Windows Traditional Chinese normalizer. Live latency/accuracy and the actual mixer driver still require user-assisted validation.
 
 Test Core independently using fake audio/provider/platform services. Prioritize sentence identity/order, mute/resume races, stale queues, partial failures, Stop timeout, recovery, and independent exports. Use controlled clocks for timing tests. Add Windows integration checks for actual capture, device loss, and shortcuts.
 

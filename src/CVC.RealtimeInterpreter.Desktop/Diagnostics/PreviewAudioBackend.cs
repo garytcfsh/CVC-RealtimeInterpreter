@@ -34,7 +34,7 @@ internal sealed class PreviewAudioBackend : IAudioInputBackend
     private sealed class PreviewCaptureSource(AudioInputFailure? startFailure, Func<double?> signalPeak) : IAudioCaptureSource
     {
         private Timer? timer;
-        private readonly byte[] syntheticSamples = new byte[1600];
+        private readonly byte[] syntheticSamples = new byte[2400];
         public event AudioDataHandler? DataAvailable;
         public event Action<AudioInputFailure?>? Stopped;
 
@@ -71,7 +71,7 @@ internal sealed class PreviewAudioBackend : IAudioInputBackend
                 BinaryPrimitives.WriteInt16LittleEndian(syntheticSamples.AsSpan(offset, 2), amplitude);
             }
 
-            DataAvailable?.Invoke(syntheticSamples, new(16000, 1, 16, AudioSampleEncoding.Pcm));
+            DataAvailable?.Invoke(syntheticSamples, new(24000, 1, 16, AudioSampleEncoding.Pcm));
         }
 
         public ValueTask DisposeAsync()

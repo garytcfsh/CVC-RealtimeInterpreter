@@ -44,10 +44,12 @@ public partial class MainViewModel
     public bool CanChangeInput => !closing && !changingInput &&
         audioSnapshot.State is not (AudioInputState.Starting or AudioInputState.Stopping);
     public bool CanStartAudio => audioInput is not null && CanChangeInput &&
+        !liveSnapshot.IsActive &&
         audioSnapshot.State is AudioInputState.Ready or AudioInputState.Error &&
         audioSnapshot.Devices.Any(device => device.Id == audioSnapshot.SelectedDeviceId);
-    public bool CanStopAudio => !closing && audioSnapshot.State is AudioInputState.Capturing or AudioInputState.Starting;
-    public bool CanLoadPreview => !closing && audioSnapshot.State is not
+    public bool CanStopAudio => !closing && liveSnapshot.State != Core.Transcripts.LiveSessionState.Finishing &&
+        (liveSnapshot.IsActive || audioSnapshot.State is AudioInputState.Capturing or AudioInputState.Starting);
+    public bool CanLoadPreview => !closing && !liveSnapshot.IsActive && audioSnapshot.State is not
         (AudioInputState.Capturing or AudioInputState.Starting or AudioInputState.Stopping);
 
     public string AudioStatus
@@ -70,7 +72,7 @@ public partial class MainViewModel
                 {
                     AudioInputState.Ready => (UseChinese ? "已就緒：" : "Ready: ") + deviceName,
                     AudioInputState.Starting => UseChinese ? "正在啟動音訊輸入…" : "Starting audio input…",
-                    AudioInputState.Capturing => (UseChinese ? "正在擷取（尚無轉錄）：" : "Capturing (no transcription yet): ") + deviceName,
+                    AudioInputState.Capturing => (UseChinese ? "正在擷取：" : "Capturing: ") + deviceName,
                     AudioInputState.Stopping => UseChinese ? "正在停止音訊輸入…" : "Stopping audio input…",
                     AudioInputState.Unavailable => UseChinese
                         ? "選定的輸入裝置無法使用。請重新連接或選擇其他裝置，再按開始。"
@@ -95,6 +97,7 @@ public partial class MainViewModel
         }
 
         ApplyAudioSnapshot(audioSnapshot);
+        RefreshLiveLabels();
     }
 
     private void OnAudioChanged(AudioInputSnapshot snapshot)
@@ -152,6 +155,7 @@ public partial class MainViewModel
         }
 
         ApplyAudioSnapshot(audioSnapshot);
+        RefreshLiveLabels();
     }
 
     private void NotifyAudioState()
@@ -174,6 +178,7 @@ public partial class MainViewModel
         StartAudioCommand.NotifyCanExecuteChanged();
         StopAudioCommand.NotifyCanExecuteChanged();
         LoadPreviewCommand.NotifyCanExecuteChanged();
+        ClearPreviewCommand.NotifyCanExecuteChanged();
     }
 
     private void SignalTimer_Tick(object? sender, EventArgs e)
@@ -200,6 +205,11 @@ public partial class MainViewModel
         NotifyAudioState();
         try
         {
+            if (liveSession is not null)
+            {
+                await liveSession.StopAsync(preserveHistory: true);
+            }
+
             await audioInput!.SelectDeviceAsync(id);
         }
         finally
@@ -221,14 +231,29 @@ public partial class MainViewModel
     [RelayCommand(CanExecute = nameof(CanStartAudio))]
     private async Task StartAudioAsync()
     {
-        Segments.Clear();
-        await audioInput!.StartAsync();
+        if (liveSession is not null)
+        {
+            await Providers.FlushCredentialsAsync();
+            await liveSession.StartAsync(Providers.State);
+        }
+        else
+        {
+            Segments.Clear();
+            await audioInput!.StartAsync();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanStopAudio))]
     private async Task StopAudioAsync()
     {
-        await audioInput!.StopAsync();
+        if (liveSession is not null)
+        {
+            await liveSession.StopAsync();
+        }
+        else
+        {
+            await audioInput!.StopAsync();
+        }
     }
 
     public async Task ShutdownAsync()
@@ -236,6 +261,11 @@ public partial class MainViewModel
         closing = true;
         signalTimer.Tick -= SignalTimer_Tick;
         NotifyAudioState();
+        if (liveSession is not null)
+        {
+            await liveSession.DisposeAsync();
+        }
+
         if (audioInput is not null)
         {
             audioInput.Changed -= OnAudioChanged;

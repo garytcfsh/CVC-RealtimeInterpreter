@@ -204,6 +204,10 @@
                                     Margin="0,0,0,8" />
                                 <WrapPanel>
                                     <ui:Button
+                                        Content="{Binding CheckSettingsLabel}"
+                                        Command="{Binding CheckSettingsCommand}"
+                                        Margin="0,0,8,0" />
+                                    <ui:Button
                                         Content="{Binding RemoveKeyLabel}"
                                         Click="RemoveKey_Click"
                                         Margin="0,0,8,0" />
@@ -211,6 +215,11 @@
                                         Content="{Binding DeleteLabel}"
                                         Command="{Binding DeleteProviderCommand}" />
                                 </WrapPanel>
+                                <ui:TextBlock
+                                    Text="{Binding CheckSettingsNotice}"
+                                    TextWrapping="Wrap"
+                                    Foreground="{DynamicResource WarningForeground}"
+                                    Margin="0,8,0,0" />
                             </StackPanel>
                         </ui:Card>
                         <ui:Card
