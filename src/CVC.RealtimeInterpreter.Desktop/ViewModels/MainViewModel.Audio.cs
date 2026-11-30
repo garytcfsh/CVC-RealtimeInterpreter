@@ -149,11 +149,16 @@ public partial class MainViewModel
 
     private void RefreshAudioLabels()
     {
-        foreach (string property in new[] { nameof(InputLabel), nameof(RefreshInputsLabel), nameof(InputHelp), nameof(InputLevelLabel) })
+        foreach (string property in new[]
+        {
+            nameof(InputLabel), nameof(RefreshInputsLabel), nameof(InputHelp), nameof(InputLevelLabel),
+            nameof(OutputLabel), nameof(RefreshOutputsLabel), nameof(OutputHelp), nameof(AudioOutputStatus)
+        })
         {
             OnPropertyChanged(property);
         }
 
+        _ = RefreshAudioOutputsAsync();
         ApplyAudioSnapshot(audioSnapshot);
         RefreshLiveLabels();
     }
@@ -259,6 +264,16 @@ public partial class MainViewModel
     public async Task ShutdownAsync()
     {
         closing = true;
+        speechLifetime.Cancel();
+        CancelSpeechJobs();
+        Task[] speech;
+        lock (speechSync)
+        {
+            speech = speechTasks.ToArray();
+        }
+
+        await Task.WhenAll(speech);
+        speechLifetime.Dispose();
         signalTimer.Tick -= SignalTimer_Tick;
         NotifyAudioState();
         if (liveSession is not null)

@@ -99,6 +99,7 @@ internal static class PreviewRenderer
             Language = language,
             TranscriptFontSize = fontSize,
             AudioInputDeviceId = "preview-mixer",
+            AudioOutputDeviceId = "preview-speaker",
             Providers = ProviderCatalog.CreateDefaults()
         };
         // Preview assignments are synthetic examples; real application defaults remain unassigned.
@@ -109,11 +110,12 @@ internal static class PreviewRenderer
             {
                 Stt = new(previewProvider, "gpt-live-transcribe"),
                 Translation = new(previewProvider, "gpt-4.1"),
-                SpeechGeneration = new(previewProvider, "gpt-realtime-2.1-mini")
+                SpeechGeneration = new(previewProvider, "gpt-4o-mini-tts")
             }
         };
         PreviewSettingsStore store = new(settings);
         PreviewAudioBackend backend = new();
+        PreviewAudioOutputDeviceProvider outputDevices = new();
         PreviewProviderCredentialStore credentials = new();
         bool live = audioState?.StartsWith("live", StringComparison.Ordinal) == true;
         PreviewLiveServices liveServices = new()
@@ -126,7 +128,9 @@ internal static class PreviewRenderer
             ? new(audioInput, liveServices, new TraditionalChineseNormalizer(), reconnectDelay: TimeSpan.FromHours(1)) : null;
         await audioInput.RefreshAsync();
         MainViewModel viewModel = new(settings, store,
-            new PreviewStorageLocations(), null, audioInput, credentials, liveSession);
+            new PreviewStorageLocations(), null, audioInput, credentials, liveSession,
+            audioOutputDeviceProvider: outputDevices);
+        await viewModel.LoadAudioOutputDevicesAsync();
         viewModel.LoadPreviewCommand.Execute(null);
         if (audioState is not null)
         {
@@ -418,7 +422,9 @@ internal static class PreviewRenderer
         ComboBox languageSelector = (ComboBox)general.FindName("LanguageSelector");
         ComboBox voiceSelector = (ComboBox)ai.FindName("VoiceSelector");
         ComboBox inputSelector = (ComboBox)general.FindName("AudioInputSelector");
+        ComboBox outputSelector = (ComboBox)general.FindName("AudioOutputSelector");
         object originalInput = inputSelector.SelectedItem;
+        object originalOutput = outputSelector.SelectedItem;
         object originalOptions = viewModel.ThemeOptions;
         object originalFirstOption = viewModel.ThemeOptions[0];
         viewModel.Voice = SpeechVoice.Female;
@@ -439,7 +445,9 @@ internal static class PreviewRenderer
                     !Equals(themeSelector.SelectedValue, theme) ||
                     !Equals(languageSelector.SelectedValue, language) ||
                     !ReferenceEquals(originalInput, inputSelector.SelectedItem) ||
+                    !ReferenceEquals(originalOutput, outputSelector.SelectedItem) ||
                     store.LastSaved.AudioInputDeviceId != "preview-mixer" ||
+                    store.LastSaved.AudioOutputDeviceId != "preview-speaker" ||
                     viewModel.Theme != theme || viewModel.Language != language ||
                     store.LastSaved.Theme != theme || store.LastSaved.Language != language)
                 {
@@ -447,6 +455,22 @@ internal static class PreviewRenderer
                 }
             }
         }
+
+        outputSelector.SetCurrentValue(Selector.SelectedItemProperty,
+            viewModel.AudioOutputDevices.Single(device => device.Id == "preview-headphones"));
+        await Application.Current.Dispatcher.InvokeAsync(
+            () => { }, DispatcherPriority.ApplicationIdle);
+        await viewModel.FlushSettingsAsync();
+        if (viewModel.SelectedAudioOutputDevice?.Id != "preview-headphones" ||
+            store.LastSaved.AudioOutputDeviceId != "preview-headphones")
+        {
+            throw new InvalidOperationException("Selecting an audio output must update and save the selected endpoint.");
+        }
+
+        outputSelector.SetCurrentValue(Selector.SelectedItemProperty, originalOutput);
+        await Application.Current.Dispatcher.InvokeAsync(
+            () => { }, DispatcherPriority.ApplicationIdle);
+        await viewModel.FlushSettingsAsync();
 
         window.NavigateTo(typeof(AiSettingsPage));
         await Application.Current.Dispatcher.InvokeAsync(

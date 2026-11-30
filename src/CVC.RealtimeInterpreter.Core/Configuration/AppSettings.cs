@@ -39,6 +39,10 @@ public sealed record AppSettings
     {
         get; init;
     }
+    public string? AudioOutputDeviceId
+    {
+        get; init;
+    }
 
     public void Validate()
     {

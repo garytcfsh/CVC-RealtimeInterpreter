@@ -66,4 +66,5 @@ public partial class AiSettingsPage : Page
             await providers.TestAudioSttCommand.ExecuteAsync(dialog.FileName);
         }
     }
+
 }

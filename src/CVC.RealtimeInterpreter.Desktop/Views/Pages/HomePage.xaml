@@ -38,12 +38,11 @@
                     Margin="0,0,16,0" />
                 <RadioButton
                     Content="{Binding StageOneLabel}"
-                    IsChecked="True"
-                    IsEnabled="False"
+                    IsChecked="{Binding IsDisplayOnly}"
                     GroupName="SessionMode" />
                 <RadioButton
                     Content="{Binding StageTwoLabel}"
-                    IsEnabled="False"
+                    IsChecked="{Binding IsSpeechMode}"
                     GroupName="SessionMode" />
                 <ui:Button
                     Content="{Binding StartLabel}"
@@ -186,30 +185,65 @@
                                         </Style>
                                     </ui:TextBlock.Style>
                                 </ui:TextBlock>
-                                <ui:TextBlock
+                                <StackPanel
                                     Grid.Column="1"
-                                    Text="{Binding English}"
-                                    TextWrapping="Wrap"
-                                    Margin="16,0,0,0"
-                                    FontSize="{Binding DataContext.TranscriptFontSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
-                                    <ui:TextBlock.Style>
-                                        <Style
-                                            TargetType="ui:TextBlock">
-                                            <Setter
-                                                Property="Foreground"
-                                                Value="{DynamicResource WindowTextBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger
-                                                    Binding="{Binding EnglishLowConfidence}"
-                                                    Value="True">
+                                    Margin="16,0,0,0">
+                                    <ui:TextBlock
+                                        Text="{Binding English}"
+                                        TextWrapping="Wrap"
+                                        FontSize="{Binding DataContext.TranscriptFontSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                                        <ui:TextBlock.Style>
+                                            <Style
+                                                TargetType="ui:TextBlock">
+                                                <Setter
+                                                    Property="Foreground"
+                                                    Value="{DynamicResource WindowTextBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger
+                                                        Binding="{Binding EnglishLowConfidence}"
+                                                        Value="True">
+                                                        <Setter
+                                                            Property="Foreground"
+                                                            Value="{DynamicResource WarningForeground}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ui:TextBlock.Style>
+                                    </ui:TextBlock>
+                                    <StackPanel
+                                        Orientation="Horizontal"
+                                        Visibility="{Binding DataContext.IsSpeechMode, RelativeSource={RelativeSource AncestorType=ItemsControl}, Converter={StaticResource BoolVisibility}}">
+                                        <ui:TextBlock
+                                            Text="{Binding SpeechStatusLabel}"
+                                            TextWrapping="Wrap"
+                                            Margin="0,6,8,0"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                                            <ui:TextBlock.Style>
+                                                <Style
+                                                    TargetType="ui:TextBlock">
                                                     <Setter
-                                                        Property="Foreground"
-                                                        Value="{DynamicResource WarningForeground}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ui:TextBlock.Style>
-                                </ui:TextBlock>
+                                                        Property="Visibility"
+                                                        Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger
+                                                            Binding="{Binding SpeechStatusLabel}"
+                                                            Value="">
+                                                            <Setter
+                                                                Property="Visibility"
+                                                                Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:TextBlock.Style>
+                                        </ui:TextBlock>
+                                        <ui:Button
+                                            Content="{Binding DataContext.RetrySpeechLabel, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                            Command="{Binding DataContext.RetrySpeechCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                            CommandParameter="{Binding}"
+                                            Visibility="{Binding CanRetrySpeech, Converter={StaticResource BoolVisibility}}"
+                                            Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </StackPanel>
                             </Grid>
                         </Border>
                     </DataTemplate>

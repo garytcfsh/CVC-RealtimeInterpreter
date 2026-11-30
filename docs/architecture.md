@@ -52,7 +52,7 @@ Follow the local WPF-UI Gallery's navigation-shell concept: a FluentWindow title
 
 Desktop composition supplies a page provider with retained page instances. Changing pages must preserve the shared transcript and preferences. Window chrome, navigation, and theme integration stay in the shell; transcript scrolling belongs to Home, and preference controls belong to Settings.
 
-General contains theme, language, shared transcript text size, audio input selection/refresh, and storage information. AI contains the existing voice and stale-audio preferences, with provider integration clearly marked pending. Preserve option-list and option-object identities during localization: update observable display labels in place so changing languages cannot clear a selector or overwrite an unrelated preference. Audio options are matched by endpoint ID; suppress transient ComboBox nulls while rebuilding device lists and retain an unavailable placeholder for a missing remembered endpoint.
+General contains theme, language, shared transcript text size, audio input/output selection and refresh, and storage information. AI contains provider assignments, voice selection, TTS test playback, and stale-audio preferences. Preserve option-list and option-object identities during localization: update observable display labels in place so changing languages cannot clear a selector or overwrite an unrelated preference. Audio options are matched by endpoint ID; suppress transient ComboBox nulls while rebuilding device lists and retain an unavailable placeholder for a missing remembered endpoint.
 
 Use WPF-UI controls where provided, including `ui:Button`, `ui:TextBlock`, `CardControl`, `InfoBar`, and `NumberBox`. Where the library styles an existing WPF type, such as ComboBox, RadioButton, Slider, or ScrollViewer, retain that type with WPF-UI's styles. Custom styles must preserve the library base style instead of replacing its templates with native defaults.
 
@@ -105,7 +105,7 @@ The following interface names are illustrative; finalize signatures during imple
 | Boundary | Example contract | Responsibility |
 | --- | --- | --- |
 | Input | `IAudioCaptureSource` | Device/browser capture, audio frames, and source status |
-| Output | `IAudioPlayback` | Selected-device playback, immediate stop, and disconnection status |
+| Output | `IAudioPlaybackService` | Selected-device playback and cancellation |
 | Recognition | `ILiveTranscriptionConnection` | Streaming audio, explicit finalization, partial/final Mandarin segments |
 | Translation | `ITranslationService` | English results associated with source segment IDs |
 | Synthesis | `ISpeechSynthesisService` | Generate audio from finalized approved text and selected voice |
@@ -121,7 +121,7 @@ Confidence reporting is optional, including any associated highlighting. A provi
 
 ## Provider Configuration and Service Assignments — Specification
 
-Provider configuration, independent assignments, validation, secure credential storage, and the first Stage 1 runtime adapters are implemented. Azure and speech-generation runtime adapters remain pending.
+Provider configuration, independent assignments, validation, secure credential storage, and OpenAI-compatible Stage 1 and speech-generation adapters are implemented. Azure runtime adapters remain pending.
 
 - Include built-in providers and allow users to add providers in settings.
 - Associate providers with capability tags, including STT, translation, and speech generation as applicable.
@@ -143,8 +143,8 @@ Settings automatically save valid edits; incomplete new profiles can have a blan
 
 - Additional live adapters, API compatibility, account/model availability, church-speech quality, and additional provider templates.
 - Additional authentication fields, model discovery, and verification of custom-model capability declarations.
-- Importing unavailable adapters and Stage 2 configuration transitions. Stage 1 prepares a snapshot on Start; changes apply to the next Start or explicit Retry.
-- Stage 2 credential validation and playback recovery. Stage 1 validates required roles independently; no automatic provider fallback is implemented or confirmed.
+- Azure adapters and future Stage 2 routing to an external mixer. Stage 1 prepares a snapshot on Start; speech settings apply to the next speech generation.
+- End-to-end playback recovery beyond per-sentence retry. Stage 1 validates required roles independently; no automatic provider fallback is implemented or confirmed.
 
 ## Session Ownership and Data Flow
 
@@ -154,7 +154,7 @@ Core owns the session lifecycle and coordinates:
 2. Receive partial and finalized Mandarin text.
 3. Translate segments and apply high-confidence Scripture substitution when appropriate.
 4. Publish paired text/status updates to the presentation layer and persist finalized records.
-5. In Stage 2, synthesize finalized English text and schedule playback.
+5. In Stage 2, synthesize finalized English text and schedule playback in sentence order. Display queued/generating/playing/played/failed status per sentence, and allow retry after a speech failure.
 
 Use stable session/segment IDs and revisions so delayed provider responses update the correct sentence. Partial and finalized state must be explicit. Translation failures remain associated with their Mandarin segments.
 
@@ -231,7 +231,7 @@ Windows WASAPI requests PCM16 mono at 24 kHz. The capture callback copies at mos
 
 One translation worker coalesces pending revisions by sentence in a bounded queue. Partial requests are throttled to 700 ms per sentence; final revisions replace queued partials. Late partial translations cannot overwrite a finalized pair. Translation failures preserve source text and mark unavailable English. Authentication/quota/rate-limit/configuration errors pause translation requests until Retry; transient failures allow later live text without replaying missed history. There is no automatic provider fallback. STT connectivity retries with capped backoff; terminal errors await user Retry.
 
-Stop rejects capture packets immediately, stops the device, and gives provider/translation finalization at most five seconds. Timeout cancels work, removes unfinished source pairs, and marks incomplete translations unavailable. Manual device switching stops the run and retains history; reconnecting hardware alone does not start capture. Session text remains in memory only in this increment. Continuous saving/recovery, exports, TTS, Chrome capture, Scripture matching, and global shortcuts remain unimplemented product requirements.
+Stop rejects capture packets immediately, stops the device, and gives provider/translation finalization at most five seconds. Timeout cancels work, removes unfinished source pairs, and marks incomplete translations unavailable. Manual input device switching stops the run and retains history; reconnecting hardware alone does not start capture. Session text remains in memory only in this increment. TTS uses the OpenAI-compatible Audio Speech API and returns WAV audio for Windows playback through the selected output device; General settings supports Windows default or a specific endpoint, and the AI settings page can explicitly test and play a short phrase. Continuous saving/recovery, exports, Chrome capture, Scripture matching, and global shortcuts remain unimplemented product requirements.
 
 Adapters use typed safe error codes and do not expose provider response bodies, authorization headers, or source text in diagnostics. Fake transports, HTTP handlers, and capture sources test protocol configuration, partial/final races, ordering, failure isolation, reconnect/outage behavior, and Stop. Native WPF previews use only fake services/keys and also exercise the real Windows Traditional Chinese normalizer. Live latency/accuracy and the actual mixer driver still require user-assisted validation.
 

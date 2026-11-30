@@ -97,6 +97,44 @@
             </ui:Card>
             <ui:Card
                 Padding="20"
+                Margin="0,0,0,8">
+                <StackPanel>
+                    <ui:TextBlock
+                        Text="{Binding OutputLabel}"
+                        FontTypography="BodyStrong" />
+                    <Grid
+                        Margin="0,12,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition
+                                Width="*" />
+                            <ColumnDefinition
+                                Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox
+                            x:Name="AudioOutputSelector"
+                            MinWidth="0"
+                            HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding AudioOutputDevices}"
+                            DisplayMemberPath="Name"
+                            SelectedItem="{Binding SelectedAudioOutputDevice}"
+                            Margin="0,0,12,0" />
+                        <ui:Button
+                            Grid.Column="1"
+                            Content="{Binding RefreshOutputsLabel}"
+                            Command="{Binding RefreshAudioOutputsCommand}" />
+                    </Grid>
+                    <ui:TextBlock
+                        Text="{Binding AudioOutputStatus}"
+                        TextWrapping="Wrap"
+                        Margin="0,0,0,8" />
+                    <ui:TextBlock
+                        Text="{Binding OutputHelp}"
+                        TextWrapping="Wrap"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </ui:Card>
+            <ui:Card
+                Padding="20"
                 Margin="0,0,0,16">
                 <StackPanel>
                     <ui:TextBlock

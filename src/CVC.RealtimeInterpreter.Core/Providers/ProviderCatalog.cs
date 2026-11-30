@@ -26,7 +26,7 @@ public static class ProviderCatalog
         [
             new("gpt-live-transcribe", ProviderCapability.Stt, true),
             new("gpt-4.1", ProviderCapability.Translation, true),
-            new("gpt-realtime-2.1-mini", ProviderCapability.SpeechGeneration, true)
+            new("gpt-4o-mini-tts", ProviderCapability.SpeechGeneration)
         ],
         // Azure's service-default families are profile identifiers, not deployment names.
         ProviderConnectionType.AzureSpeech =>

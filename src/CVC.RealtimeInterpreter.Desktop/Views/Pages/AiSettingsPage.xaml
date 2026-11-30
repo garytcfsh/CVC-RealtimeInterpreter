@@ -115,6 +115,15 @@
                                 SelectedValuePath="Value"
                                 SelectedValue="{Binding Voice}" />
                         </ui:CardControl>
+                        <ui:TextBlock
+                            Text="{Binding Providers.TestSpeechNotice}"
+                            TextWrapping="Wrap"
+                            Margin="0,4,0,4" />
+                        <ui:Button
+                            Content="{Binding Providers.TestSpeechLabel}"
+                            Command="{Binding Providers.TestSpeechCommand}"
+                            HorizontalAlignment="Left"
+                            Margin="0,0,0,8" />
                         <ui:CardControl
                             Header="{Binding StaleLabel}"
                             Icon="{ui:SymbolIcon Timer24}">

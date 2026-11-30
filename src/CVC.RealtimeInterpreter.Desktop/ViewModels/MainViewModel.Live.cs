@@ -1,4 +1,7 @@
+using System.IO;
 using CommunityToolkit.Mvvm.Input;
+using System.Net.Http;
+using System.Runtime.InteropServices;
 using CVC.RealtimeInterpreter.Core.Providers;
 using CVC.RealtimeInterpreter.Core.Transcripts;
 
@@ -98,6 +101,11 @@ public partial class MainViewModel
                 {
                     Segments[Segments.IndexOf(old)] = segment;
                 }
+
+                if (IsSpeechMode && IsSpeechReady(segment))
+                {
+                    QueueSpeech(segment);
+                }
             });
             session.SegmentRemoved += id => DispatchLive(() =>
             {
@@ -128,6 +136,187 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(RetryAiLabel));
         OnPropertyChanged(nameof(ShowRetryAi));
         RetryAiCommand.NotifyCanExecuteChanged();
+    }
+
+    private static bool IsSpeechReady(TranscriptSegment segment) => segment.IsFinal &&
+        !string.IsNullOrWhiteSpace(segment.English) && segment.English != "…";
+
+    private void QueueSpeech(TranscriptSegment segment)
+    {
+        if (speechOutputTester is null || closing || !IsSpeechMode || !IsSpeechReady(segment) ||
+            segment.SpeechOutputState is SpeechOutputState.Played or SpeechOutputState.Failed)
+        {
+            return;
+        }
+
+        CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(speechLifetime.Token);
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task task;
+        lock (speechSync)
+        {
+            if (!speechRequested.Add(segment.Id))
+            {
+                cancellation.Dispose();
+                return;
+            }
+
+            speechJobs[segment.Id] = cancellation;
+            Task preceding = speechQueueTail;
+            task = Task.Run(async () =>
+            {
+                await release.Task.ConfigureAwait(false);
+                await preceding.ConfigureAwait(false);
+                await SpeakAsync(segment, cancellation.Token).ConfigureAwait(false);
+            });
+            speechQueueTail = task;
+            speechTasks.Add(task);
+        }
+
+        UpdateSpeechState(segment.Id, SpeechOutputState.Queued);
+        release.SetResult();
+
+        _ = task.ContinueWith(_ =>
+        {
+            lock (speechSync)
+            {
+                speechTasks.Remove(task);
+                if (speechJobs.TryGetValue(segment.Id, out CancellationTokenSource? active) &&
+                    ReferenceEquals(active, cancellation))
+                {
+                    speechJobs.Remove(segment.Id);
+                    speechRequested.Remove(segment.Id);
+                }
+            }
+
+            cancellation.Dispose();
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task SpeakAsync(TranscriptSegment segment, CancellationToken cancellationToken)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            UpdateSpeechState(segment.Id, SpeechOutputState.Generating);
+            await speechOutputTester!.SynthesizeAndPlayAsync(Providers.State, segment, Voice, audioOutputDeviceId,
+                cancellationToken,
+                () => UpdateSpeechState(segment.Id, SpeechOutputState.Playing)).ConfigureAwait(false);
+            UpdateSpeechState(segment.Id, SpeechOutputState.Played);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (LiveAiException exception)
+        {
+            UpdateSpeechFailure(segment.Id, ToSpeechFailure(exception.Failure));
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException or
+            UnauthorizedAccessException or InvalidOperationException or NotSupportedException or COMException)
+        {
+            UpdateSpeechFailure(segment.Id, SpeechOutputFailure.Playback);
+        }
+    }
+
+    private static SpeechOutputFailure ToSpeechFailure(LiveAiFailure failure) => failure switch
+    {
+        LiveAiFailure.MissingSelection => SpeechOutputFailure.NotConfigured,
+        LiveAiFailure.MissingKey => SpeechOutputFailure.MissingKey,
+        LiveAiFailure.UnsupportedProvider => SpeechOutputFailure.UnsupportedProvider,
+        LiveAiFailure.Authentication => SpeechOutputFailure.Authentication,
+        LiveAiFailure.QuotaExceeded => SpeechOutputFailure.QuotaExceeded,
+        LiveAiFailure.RateLimited => SpeechOutputFailure.RateLimited,
+        LiveAiFailure.InvalidRequest => SpeechOutputFailure.InvalidRequest,
+        _ => SpeechOutputFailure.Network
+    };
+
+    private void UpdateSpeechFailure(Guid id, SpeechOutputFailure failure)
+    {
+        DispatchLive(() => ReplaceSpeechState(id, SpeechOutputState.Failed, SpeechFailureLabel(failure), true, failure));
+    }
+
+    private void UpdateSpeechState(Guid id, SpeechOutputState state)
+    {
+        DispatchLive(() => ReplaceSpeechState(id, state, SpeechLabel(state, SpeechOutputFailure.None),
+            state == SpeechOutputState.Failed));
+    }
+
+    private void ReplaceSpeechState(Guid id, SpeechOutputState state, string label, bool canRetry,
+        SpeechOutputFailure failure = SpeechOutputFailure.None)
+    {
+        TranscriptSegment? segment = Segments.FirstOrDefault(item => item.Id == id);
+        if (segment is null)
+        {
+            return;
+        }
+
+        int index = Segments.IndexOf(segment);
+        Segments[index] = segment with
+        {
+            SpeechOutputState = state,
+            SpeechOutputFailure = failure,
+            SpeechStatusLabel = label,
+            CanRetrySpeech = IsSpeechMode && canRetry
+        };
+        RetrySpeechCommand.NotifyCanExecuteChanged();
+    }
+
+    private string SpeechLabel(SpeechOutputState state, SpeechOutputFailure failure) =>
+        state == SpeechOutputState.Failed ? SpeechFailureLabel(failure) : state switch
+        {
+            SpeechOutputState.Queued => UseChinese ? "語音排隊中…" : "Speech queued…",
+            SpeechOutputState.Generating => UseChinese ? "語音生成中…" : "Generating speech…",
+            SpeechOutputState.Playing => UseChinese ? "播放中…" : "Playing…",
+            SpeechOutputState.Played => UseChinese ? "已播放" : "Played",
+            _ => IsSpeechMode ? (UseChinese ? "尚未播放" : "Not played") : string.Empty
+        };
+
+    private string SpeechFailureLabel(SpeechOutputFailure failure)
+    {
+        string explanation = failure switch
+        {
+            SpeechOutputFailure.NotConfigured => UseChinese ? "尚未設定語音生成服務。" : "Speech generation is not configured.",
+            SpeechOutputFailure.MissingKey => UseChinese ? "尚未儲存語音服務的 API 金鑰。" : "No API key is saved for the speech provider.",
+            SpeechOutputFailure.UnsupportedProvider => UseChinese ? "此語音服務尚未支援。" : "This speech provider is not supported.",
+            SpeechOutputFailure.Authentication => UseChinese ? "語音服務拒絕此金鑰或權限。" : "The speech provider rejected the key or access.",
+            SpeechOutputFailure.QuotaExceeded => UseChinese ? "語音服務帳戶額度不足。" : "The speech provider quota is exhausted.",
+            SpeechOutputFailure.RateLimited => UseChinese ? "語音服務要求降低請求頻率。" : "The speech provider rate limit was reached.",
+            SpeechOutputFailure.InvalidRequest => UseChinese ? "語音服務拒絕此模型或文字。" : "The speech provider rejected the model or text.",
+            SpeechOutputFailure.Playback => UseChinese ? "請檢查 Windows 音訊輸出裝置。" : "Check the Windows audio output device.",
+            _ => UseChinese ? "無法連線至語音生成服務。" : "Could not connect to the speech provider."
+        };
+        return (UseChinese ? "語音失敗：" : "Speech failed: ") + explanation;
+    }
+
+    private bool CanRetrySpeech(TranscriptSegment? segment) => !closing && IsSpeechMode &&
+        segment?.SpeechOutputState == SpeechOutputState.Failed;
+
+    [RelayCommand(CanExecute = nameof(CanRetrySpeech))]
+    private Task RetrySpeechAsync(TranscriptSegment segment)
+    {
+        lock (speechSync)
+        {
+            speechRequested.Remove(segment.Id);
+        }
+
+        QueueSpeech(segment with
+        {
+            SpeechOutputState = SpeechOutputState.NotRequested,
+            SpeechOutputFailure = SpeechOutputFailure.None,
+            CanRetrySpeech = false
+        });
+        return Task.CompletedTask;
+    }
+
+    private void CancelSpeechJobs()
+    {
+        lock (speechSync)
+        {
+            speechRequested.Clear();
+            foreach (CancellationTokenSource cancellation in speechJobs.Values)
+            {
+                cancellation.Cancel();
+            }
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanRetryAi))]

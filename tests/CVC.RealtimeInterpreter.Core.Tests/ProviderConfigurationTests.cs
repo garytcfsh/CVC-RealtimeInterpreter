@@ -32,11 +32,11 @@ public sealed class ProviderConfigurationTests
         };
         state = state.WithAssignment(ProviderCapability.Stt, new(azure.Id, "standard-realtime"))
             .WithAssignment(ProviderCapability.Translation, new(openAi.Id, "gpt-4.1"))
-            .WithAssignment(ProviderCapability.SpeechGeneration, new(openAi.Id, "gpt-realtime-2.1-mini"));
+            .WithAssignment(ProviderCapability.SpeechGeneration, new(openAi.Id, "gpt-4o-mini-tts"));
 
         Assert.Equal(azure.Id, state.Resolve(ProviderCapability.Stt).Profile.Id);
         Assert.Equal(openAi.Id, state.Resolve(ProviderCapability.Translation).Profile.Id);
-        Assert.Equal("gpt-realtime-2.1-mini", state.Resolve(ProviderCapability.SpeechGeneration).Model.Id);
+        Assert.Equal("gpt-4o-mini-tts", state.Resolve(ProviderCapability.SpeechGeneration).Model.Id);
         Assert.Null(state.WithAssignment(ProviderCapability.Stt, null).Stt);
         Assert.NotNull(state.WithAssignment(ProviderCapability.Stt, null).Translation);
     }

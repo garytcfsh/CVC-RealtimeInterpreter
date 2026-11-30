@@ -30,7 +30,8 @@ public sealed class SettingsStoreTests : IDisposable
             TranscriptFontSize = 32,
             StaleAudioSeconds = 25,
             Voice = SpeechVoice.Female,
-            AudioInputDeviceId = "mixer-endpoint"
+            AudioInputDeviceId = "mixer-endpoint",
+            AudioOutputDeviceId = "speaker-endpoint"
         };
 
         await store.SaveAsync(expected);
@@ -61,6 +62,7 @@ public sealed class SettingsStoreTests : IDisposable
 
         Assert.Equal(ThemePreference.Dark, result.Theme);
         Assert.Null(result.AudioInputDeviceId);
+        Assert.Null(result.AudioOutputDeviceId);
     }
 
     [Fact]

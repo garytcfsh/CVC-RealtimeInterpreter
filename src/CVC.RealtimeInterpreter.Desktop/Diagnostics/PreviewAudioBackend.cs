@@ -16,6 +16,7 @@ internal sealed class PreviewAudioBackend : IAudioInputBackend
     {
         get; set;
     }
+
     public double? SignalPeak { get; set; } = 0.25;
 
     public Task<IReadOnlyList<AudioInputDevice>> GetDevicesAsync() =>
@@ -80,5 +81,20 @@ internal sealed class PreviewAudioBackend : IAudioInputBackend
             timer = null;
             return ValueTask.CompletedTask;
         }
+    }
+
+}
+
+internal sealed class PreviewAudioOutputDeviceProvider : IAudioOutputDeviceProvider
+{
+    public Task<IReadOnlyList<AudioOutputDevice>> GetDevicesAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<AudioOutputDevice>>(
+        [
+            new(null, "Windows default / Windows 預設"),
+            new("preview-speaker", "Sample speaker / preview"),
+            new("preview-headphones", "Sample headphones / preview")
+        ]);
     }
 }

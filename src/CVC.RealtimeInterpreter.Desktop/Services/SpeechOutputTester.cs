@@ -1,0 +1,30 @@
+using CVC.RealtimeInterpreter.Core.Configuration;
+using CVC.RealtimeInterpreter.Core.Audio;
+using CVC.RealtimeInterpreter.Core.Providers;
+using CVC.RealtimeInterpreter.Core.Providers.OpenAi;
+using CVC.RealtimeInterpreter.Core.Transcripts;
+
+namespace CVC.RealtimeInterpreter.Desktop.Services;
+
+public sealed class SpeechOutputTester(OpenAiSpeechSynthesisServiceFactory factory,
+    IAudioPlaybackService playback)
+{
+    public async Task SynthesizeAndPlayAsync(ProviderConfiguration configuration, TranscriptSegment segment,
+        SpeechVoice voice, string? outputDeviceId, CancellationToken cancellationToken, Action? playbackStarted = null)
+    {
+        ISpeechSynthesisService service = await factory.CreateAsync(configuration, cancellationToken)
+            .ConfigureAwait(false);
+        ReadOnlyMemory<byte> audio = await service.SynthesizeAsync(segment, voice, cancellationToken)
+            .ConfigureAwait(false);
+        playbackStarted?.Invoke();
+        await playback.PlayAsync(audio, outputDeviceId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task TestAsync(ProviderConfiguration configuration, SpeechVoice voice, string? outputDeviceId,
+        CancellationToken cancellationToken)
+    {
+        TranscriptSegment sample = new(Guid.NewGuid(), 0, 1, string.Empty,
+            "This is a test of speech generation.", true);
+        return SynthesizeAndPlayAsync(configuration, sample, voice, outputDeviceId, cancellationToken);
+    }
+}

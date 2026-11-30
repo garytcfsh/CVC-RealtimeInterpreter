@@ -41,11 +41,16 @@ internal static class DesktopComposition
         AudioInputController audioInput = new(new WindowsAudioInputBackend(), settings.AudioInputDeviceId);
         WindowsProviderCredentialStore credentials = new();
         OpenAiLiveServiceFactory liveServices = new(credentials, ApiHttp);
+        OpenAiSpeechSynthesisServiceFactory speechServices = new(credentials, ApiHttp);
+        WindowsAudioPlaybackService audioPlayback = new();
+        SpeechOutputTester speechOutput = new(speechServices, audioPlayback);
         LiveAudioTranscriptionTest transcriptionTest = new(liveServices);
         LiveInterpretationSession session = new(audioInput, liveServices,
             new TraditionalChineseNormalizer());
         MainViewModel viewModel = new(settings, store, locations, loadError, audioInput, credentials, session,
-            new LiveAiSettingsChecker(liveServices), new AudioFileSttTester(transcriptionTest));
+            new LiveAiSettingsChecker(liveServices), new AudioFileSttTester(transcriptionTest), speechOutput,
+            audioPlayback);
+        await viewModel.LoadAudioOutputDevicesAsync();
         MainWindow window = new(viewModel, new DesktopPageProvider(viewModel));
         application.MainWindow = window;
         window.Show();

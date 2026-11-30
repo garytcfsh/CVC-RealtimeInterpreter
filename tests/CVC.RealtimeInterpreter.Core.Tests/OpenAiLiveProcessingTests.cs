@@ -4,8 +4,10 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using CVC.RealtimeInterpreter.Core.Audio;
+using CVC.RealtimeInterpreter.Core.Configuration;
 using CVC.RealtimeInterpreter.Core.Providers;
 using CVC.RealtimeInterpreter.Core.Providers.OpenAi;
+using CVC.RealtimeInterpreter.Core.Transcripts;
 using Xunit;
 
 namespace CVC.RealtimeInterpreter.Core.Tests;
@@ -118,11 +120,75 @@ public sealed class OpenAiLiveProcessingTests
         Assert.Equal(3, result.Revision);
         Assert.Equal("Welcome to worship.", result.Text);
         Assert.Null(result.Confidence);
+    }
+
+    [Fact]
+    public async Task Speech_synthesis_requests_wav_and_returns_audio_bytes()
+    {
+        byte[] wav = new byte[44];
+        "RIFF"u8.CopyTo(wav);
+        "WAVE"u8.CopyTo(wav.AsSpan(8));
+        FakeSpeechHttp handler = new(HttpStatusCode.OK, wav);
+        using HttpClient http = new(handler);
+        OpenAiSpeechSynthesisService service = new(http, new("https://example.test/v1/audio/speech"),
+            "synthetic-secret", "gpt-4o-mini-tts");
+        TranscriptSegment segment = new(Guid.NewGuid(), 1, 1, "你好", "Hello there.", true);
+
+        ReadOnlyMemory<byte> result = await service.SynthesizeAsync(segment, SpeechVoice.Female);
+
+        Assert.Equal(wav, result.ToArray());
         Assert.Equal("Bearer synthetic-secret", handler.Authorization);
-        using JsonDocument request = JsonDocument.Parse(handler.Body!);
-        Assert.False(request.RootElement.GetProperty("store").GetBoolean());
-        Assert.Contains("American English", request.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
-        Assert.DoesNotContain("synthetic-secret", handler.Body);
+        using JsonDocument body = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("gpt-4o-mini-tts", body.RootElement.GetProperty("model").GetString());
+        Assert.Equal("Hello there.", body.RootElement.GetProperty("input").GetString());
+        Assert.Equal("nova", body.RootElement.GetProperty("voice").GetString());
+        Assert.Equal("wav", body.RootElement.GetProperty("response_format").GetString());
+    }
+
+    [Fact]
+    public async Task Speech_synthesis_maps_provider_errors_without_exposing_response_body()
+    {
+        FakeSpeechHttp handler = new(HttpStatusCode.BadRequest,
+            Encoding.UTF8.GetBytes("""{"error":{"code":"invalid_model","param":"model","message":"private response"}}"""));
+        using HttpClient http = new(handler);
+        OpenAiSpeechSynthesisService service = new(http, new("https://example.test/v1/audio/speech"),
+            "synthetic-secret", "invalid-model");
+
+        LiveAiException error = await Assert.ThrowsAsync<LiveAiException>(() =>
+            service.SynthesizeAsync(new(Guid.NewGuid(), 1, 1, "", "Test.", true), SpeechVoice.Male));
+
+        Assert.Equal(ProviderCapability.SpeechGeneration, error.Role);
+        Assert.Equal(LiveAiFailure.InvalidRequest, error.Failure);
+        Assert.Equal("invalid_model", error.DiagnosticCode);
+        Assert.Equal("model", error.DiagnosticParameter);
+        Assert.DoesNotContain("private response", error.ToString());
+        Assert.DoesNotContain("synthetic-secret", error.ToString());
+    }
+
+    [Fact]
+    public async Task Speech_factory_resolves_the_selected_provider_model_and_audio_endpoint()
+    {
+        FakeCredentials credentials = new()
+        {
+            Key = "synthetic"
+        };
+        byte[] wav = new byte[44];
+        "RIFF"u8.CopyTo(wav);
+        "WAVE"u8.CopyTo(wav.AsSpan(8));
+        FakeSpeechHttp handler = new(HttpStatusCode.OK, wav);
+        using HttpClient http = new(handler);
+        OpenAiSpeechSynthesisServiceFactory factory = new(credentials, http);
+        ProviderConfiguration configuration = ProviderCatalog.CreateDefaults();
+        Guid providerId = configuration.Profiles[0].Id;
+        configuration = configuration.WithAssignment(ProviderCapability.SpeechGeneration,
+            new(providerId, "gpt-4o-mini-tts"));
+
+        ISpeechSynthesisService service = await factory.CreateAsync(configuration);
+        await service.SynthesizeAsync(new(Guid.NewGuid(), 1, 1, "", "Test.", true), SpeechVoice.Male);
+
+        Assert.Equal(1, credentials.Reads);
+        Assert.Equal(new Uri("https://api.openai.com/v1/audio/speech"), handler.Endpoint);
+        Assert.StartsWith("Bearer ", handler.Authorization);
     }
 
     [Theory]
@@ -277,5 +343,31 @@ public sealed class OpenAiLiveProcessingTests
         public Task<bool> HasKeyAsync(Guid providerId) => Task.FromResult(Key is not null);
         public Task WriteKeyAsync(Guid providerId, string key) => Task.CompletedTask;
         public Task DeleteKeyAsync(Guid providerId) => Task.CompletedTask;
+    }
+
+    private sealed class FakeSpeechHttp(HttpStatusCode status, byte[] content) : HttpMessageHandler
+    {
+        public string? Authorization
+        {
+            get; private set;
+        }
+        public string? Body
+        {
+            get; private set;
+        }
+        public Uri? Endpoint
+        {
+            get; private set;
+        }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Authorization = request.Headers.Authorization?.ToString();
+            Endpoint = request.RequestUri;
+            Body = await request.Content!.ReadAsStringAsync(token);
+            return new(status)
+            {
+                Content = new ByteArrayContent(content)
+            };
+        }
     }
 }

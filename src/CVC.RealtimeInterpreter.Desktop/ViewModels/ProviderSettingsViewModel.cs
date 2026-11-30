@@ -1,6 +1,7 @@
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CVC.RealtimeInterpreter.Core.Configuration;
 using CVC.RealtimeInterpreter.Core.Providers;
 using CVC.RealtimeInterpreter.Core.Transcripts;
 using CVC.RealtimeInterpreter.Desktop.Services;
@@ -13,6 +14,9 @@ public partial class ProviderSettingsViewModel : ObservableObject
     private readonly Action<ProviderConfiguration> save;
     private readonly LiveAiSettingsChecker? settingsChecker;
     private readonly AudioFileSttTester? audioFileSttTester;
+    private readonly SpeechOutputTester? speechOutputTester;
+    private readonly Func<SpeechVoice> getVoice;
+    private readonly Func<string?> getAudioOutputDeviceId;
     private readonly Dictionary<Guid, (CancellationTokenSource Cancellation, Task Task)> keyWrites = [];
     private readonly SemaphoreSlim keyGate = new(1, 1);
     private readonly HashSet<Guid> storedKeys = [];
@@ -23,15 +27,24 @@ public partial class ProviderSettingsViewModel : ObservableObject
 
     public ProviderSettingsViewModel(ProviderConfiguration state, IProviderCredentialStore credentials,
         Action<ProviderConfiguration> save, bool useChinese, LiveAiSettingsChecker? settingsChecker = null,
-        AudioFileSttTester? audioFileSttTester = null)
+        AudioFileSttTester? audioFileSttTester = null, SpeechOutputTester? speechOutputTester = null,
+        Func<SpeechVoice>? getVoice = null, Func<string?>? getAudioOutputDeviceId = null)
     {
         this.credentials = credentials;
         this.save = save;
         this.settingsChecker = settingsChecker;
         this.audioFileSttTester = audioFileSttTester;
-        State = state;
+        this.speechOutputTester = speechOutputTester;
+        this.getVoice = getVoice ?? (() => SpeechVoice.Male);
+        this.getAudioOutputDeviceId = getAudioOutputDeviceId ?? (() => null);
+        State = IncludeNewBuiltInModels(state, out bool changed);
         chinese = useChinese;
         Assignments = ProviderCatalog.Roles.Select(role => new ServiceAssignmentViewModel(role, SetAssignment)).ToArray();
+        if (changed)
+        {
+            save(State);
+        }
+
         Refresh();
     }
 
@@ -99,12 +112,16 @@ public partial class ProviderSettingsViewModel : ObservableObject
     public string RemoveKeyLabel => chinese ? "移除金鑰" : "Remove key";
     public string CheckSettingsLabel => chinese ? "測試設定" : "Test settings";
     public string CheckSettingsNotice => chinese
-        ? "測試會連線語音辨識服務，並傳送短句至翻譯服務；翻譯請求可能產生少量 API 費用。語音生成尚未測試。"
-        : "Testing connects to speech recognition and sends a short text to translation; the translation request may incur a small API charge. Speech generation is not tested.";
+        ? "測試會連線語音辨識服務，並傳送短句至翻譯服務；翻譯請求可能產生少量 API 費用。語音生成可另行試播。"
+        : "Testing connects to speech recognition and sends a short text to translation; the translation request may incur a small API charge. Use the separate speech playback test to check TTS.";
     public string TestAudioSttLabel => chinese ? "選音檔測試 STT" : "Test STT with audio file";
     public string TestAudioSttNotice => chinese
         ? "音檔會傳送至所選語音辨識服務。支援常見音訊格式，限 2 分鐘、30 MB；不會傳送至翻譯服務。可能產生 API 費用。"
         : "The audio file is sent to the selected speech recognition service. Common audio formats up to 2 minutes and 30 MB are supported. It is not sent to translation. API charges may apply.";
+    public string TestSpeechLabel => chinese ? "試播語音生成" : "Test speech playback";
+    public string TestSpeechNotice => chinese
+        ? "會將一段測試英文傳送至所選語音生成服務，並透過 Windows 預設輸出播放。可能產生 API 費用。"
+        : "A short English test phrase is sent to the assigned speech generation provider and played through the Windows default output. API charges may apply.";
     public string ModelsLabel => chinese ? "模型與能力" : "Models and capabilities";
     public string AddModelLabel => chinese ? "新增模型" : "Add model";
     public string RemoveModelLabel => chinese ? "移除模型" : "Remove model";
@@ -118,6 +135,55 @@ public partial class ProviderSettingsViewModel : ObservableObject
         : "Custom-model capabilities are user-declared and unverified. STT needs live results. Azure model IDs represent service-default families.";
     public string CapabilityTags => SelectedProfile?.Tags ?? string.Empty;
 
+    private static ProviderConfiguration IncludeNewBuiltInModels(ProviderConfiguration configuration,
+        out bool changed)
+    {
+        bool updated = false;
+        ProviderProfile[] profiles = configuration.Profiles.Select(profile =>
+        {
+            if (!profile.IsBuiltIn)
+            {
+                return profile;
+            }
+
+            bool migrateSpeechModel = profile.ConnectionType == ProviderConnectionType.OpenAi &&
+                profile.Models.Any(model => model.Id == "gpt-realtime-2.1-mini");
+            ProviderModel[] models = profile.Models
+                .Where(model => !migrateSpeechModel || model.Id != "gpt-realtime-2.1-mini")
+                .ToArray();
+            ProviderModel[] additions = ProviderCatalog.ModelsFor(profile.ConnectionType)
+                .Where(known => models.All(existing => existing.Id != known.Id)).ToArray();
+            if (!migrateSpeechModel && additions.Length == 0)
+            {
+                return profile;
+            }
+
+            updated = true;
+            return profile with
+            {
+                Models = [.. models, .. additions]
+            };
+        }).ToArray();
+        ServiceAssignment? speech = configuration.SpeechGeneration;
+        if (speech is not null && speech.ModelId == "gpt-realtime-2.1-mini" &&
+            profiles.Any(profile => profile.Id == speech.ProviderId && profile.IsBuiltIn &&
+                profile.ConnectionType == ProviderConnectionType.OpenAi))
+        {
+            speech = speech with
+            {
+                ModelId = "gpt-4o-mini-tts"
+            };
+            updated = true;
+        }
+
+        changed = updated;
+        return updated ? configuration with
+        {
+            Profiles = profiles,
+            SpeechGeneration = speech
+        } : configuration;
+    }
+
     public void SetLanguage(bool useChinese)
     {
         chinese = useChinese;
@@ -128,6 +194,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
             nameof(ApiKeyLabel), nameof(KeyStatus), nameof(AddLabel), nameof(DeleteLabel), nameof(RemoveKeyLabel),
             nameof(CheckSettingsLabel), nameof(CheckSettingsNotice),
             nameof(TestAudioSttLabel), nameof(TestAudioSttNotice),
+            nameof(TestSpeechLabel), nameof(TestSpeechNotice),
             nameof(ModelsLabel), nameof(AddModelLabel), nameof(RemoveModelLabel), nameof(ModelIdLabel), nameof(StreamingLabel),
             nameof(TranslationLabel), nameof(SpeechLabel), nameof(AssignmentHelp), nameof(ModelHelp)
         })
@@ -205,6 +272,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(CanManage));
         CheckSettingsCommand.NotifyCanExecuteChanged();
         TestAudioSttCommand.NotifyCanExecuteChanged();
+        TestSpeechCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnProfileNameChanged(string value) => UpdateProfile();
@@ -301,6 +369,44 @@ public partial class ProviderSettingsViewModel : ObservableObject
 
     private bool CanCheckSettings => !Busy && !shuttingDown && settingsChecker is not null;
     private bool CanTestAudioStt => !Busy && !shuttingDown && audioFileSttTester is not null;
+    private bool CanTestSpeech => !Busy && !shuttingDown && speechOutputTester is not null;
+
+    [RelayCommand(CanExecute = nameof(CanTestSpeech))]
+    private async Task TestSpeechAsync()
+    {
+        if (speechOutputTester is null)
+        {
+            return;
+        }
+
+        Busy = true;
+        Status = chinese ? "正在生成並播放測試語音…" : "Generating and playing the speech test…";
+        try
+        {
+            await FlushCredentialsAsync();
+            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
+            await speechOutputTester.TestAsync(State, getVoice(), getAudioOutputDeviceId(), timeout.Token);
+            Status = chinese ? "語音生成及播放成功。" : "Speech generation and playback succeeded.";
+        }
+        catch (LiveAiException exception)
+        {
+            Status = GetCheckFailureMessage(exception);
+        }
+        catch (OperationCanceledException)
+        {
+            Status = chinese ? "語音測試逾時或已取消。" : "The speech test timed out or was canceled.";
+        }
+        catch (IOException)
+        {
+            Status = chinese
+                ? "語音已生成，但無法播放。請檢查 Windows 音訊輸出裝置。"
+                : "Speech was generated but could not be played. Check the Windows audio output device.";
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
 
     [RelayCommand(CanExecute = nameof(CanCheckSettings))]
     private async Task CheckSettingsAsync()
@@ -345,9 +451,12 @@ public partial class ProviderSettingsViewModel : ObservableObject
 
     private string GetCheckFailureMessage(LiveAiException exception)
     {
-        string service = exception.Role == ProviderCapability.Translation
-            ? (chinese ? "翻譯" : "Translation")
-            : (chinese ? "語音辨識" : "Speech recognition");
+        string service = exception.Role switch
+        {
+            ProviderCapability.Translation => chinese ? "翻譯" : "Translation",
+            ProviderCapability.SpeechGeneration => chinese ? "語音生成" : "Speech generation",
+            _ => chinese ? "語音辨識" : "Speech recognition"
+        };
         string explanation = exception.Failure switch
         {
             LiveAiFailure.MissingSelection => chinese ? "尚未選擇供應商或模型。" : "No provider or model is selected.",
