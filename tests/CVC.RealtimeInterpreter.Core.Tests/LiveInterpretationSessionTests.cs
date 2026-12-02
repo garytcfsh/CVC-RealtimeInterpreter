@@ -10,6 +10,19 @@ namespace CVC.RealtimeInterpreter.Core.Tests;
 public sealed class LiveInterpretationSessionTests
 {
     [Fact]
+    public async Task Empty_final_transcription_retracts_its_partial_pair()
+    {
+        await using Fixture f = await Fixture.CreateAsync();
+        await f.StartAsync();
+        Guid id = Guid.NewGuid();
+        f.Connection.Emit(new(id, 1, "暫存辨識", false, null));
+        await UntilAsync(() => f.Pairs.ContainsKey(id));
+        f.Connection.Emit(new(id, 2, "", true, null));
+        await UntilAsync(() => !f.Pairs.ContainsKey(id));
+        Assert.Empty(f.Pairs);
+    }
+
+    [Fact]
     public async Task Missing_key_does_not_start_capture_or_clear_history()
     {
         await using Fixture f = await Fixture.CreateAsync();
@@ -39,6 +52,23 @@ public sealed class LiveInterpretationSessionTests
         Assert.False(f.Pairs[id].MandarinLowConfidence);
         await f.Session.StopAsync();
         Assert.Equal(AudioInputState.Ready, f.Audio.Snapshot.State);
+        Assert.Equal(LiveSessionState.Stopped, f.Session.Snapshot.State);
+    }
+
+    [Fact]
+    public async Task Without_a_translation_service_only_Mandarin_is_shown_and_nothing_is_translated()
+    {
+        await using Fixture f = await Fixture.CreateAsync();
+        f.Factory.WithoutTranslation = true;
+        await f.StartAsync();
+        Guid id = Guid.NewGuid();
+        f.Connection.Emit(new(id, 1, "欢迎 Jesus。", true, null));
+        await UntilAsync(() => f.Pairs.TryGetValue(id, out var pair) && pair.IsFinal);
+        Assert.Equal("歡迎 Jesus。", f.Pairs[id].Mandarin);
+        Assert.Equal(string.Empty, f.Pairs[id].English);
+        Assert.Empty(f.Factory.Translation.Requests);
+        Assert.Null(f.Session.Snapshot.TranslationFailure);
+        await f.Session.StopAsync();
         Assert.Equal(LiveSessionState.Stopped, f.Session.Snapshot.State);
     }
 
@@ -329,6 +359,10 @@ public sealed class LiveInterpretationSessionTests
         {
             get; set;
         }
+        public bool WithoutTranslation
+        {
+            get; set;
+        }
         public Task<PreparedLiveAiServices> PrepareAsync(ProviderConfiguration configuration, CancellationToken cancellationToken)
         {
             if (Error is not null)
@@ -342,7 +376,7 @@ public sealed class LiveInterpretationSessionTests
                 Connections.Enqueue(connection);
                 Configure?.Invoke(connection, Connections.Count);
                 return connection;
-            }, Translation));
+            }, WithoutTranslation ? null : Translation));
         }
     }
 

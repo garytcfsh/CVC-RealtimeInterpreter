@@ -25,7 +25,7 @@ public enum SpeechVoice
 /// <summary>Portable, exportable preferences. Credentials never belong in this model.</summary>
 public sealed record AppSettings
 {
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 2;
     public ThemePreference Theme { get; init; } = ThemePreference.System;
     public InterfaceLanguage Language { get; init; } = InterfaceLanguage.System;
     public double TranscriptFontSize { get; init; } = 24;
@@ -46,7 +46,7 @@ public sealed record AppSettings
 
     public void Validate()
     {
-        if (SchemaVersion != 1)
+        if (SchemaVersion != 2)
         {
             throw new InvalidDataException("Unsupported settings schema version.");
         }

@@ -21,7 +21,6 @@ public partial class ProviderSettingsViewModel : ObservableObject
     private readonly SemaphoreSlim keyGate = new(1, 1);
     private readonly HashSet<Guid> storedKeys = [];
     private readonly List<CancellationTokenSource> keyCancellations = [];
-    private bool refreshing;
     private bool chinese;
     private bool shuttingDown;
 
@@ -37,249 +36,140 @@ public partial class ProviderSettingsViewModel : ObservableObject
         this.speechOutputTester = speechOutputTester;
         this.getVoice = getVoice ?? (() => SpeechVoice.Male);
         this.getAudioOutputDeviceId = getAudioOutputDeviceId ?? (() => null);
-        State = IncludeNewBuiltInModels(state, out bool changed);
+        State = state;
         chinese = useChinese;
-        Assignments = ProviderCatalog.Roles.Select(role => new ServiceAssignmentViewModel(role, SetAssignment)).ToArray();
-        if (changed)
+        Sections = ProviderCatalog.Roles.Select(role => new ServiceSectionViewModel(this, role)).ToArray();
+        foreach (ServiceSectionViewModel section in Sections)
         {
-            save(State);
+            section.Sync(State);
         }
-
-        Refresh();
     }
 
     public ProviderConfiguration State
     {
         get; private set;
     }
-    public IReadOnlyList<ServiceAssignmentViewModel> Assignments
+    public IReadOnlyList<ServiceSectionViewModel> Sections
     {
         get;
     }
-    public IReadOnlyList<SettingOption<ProviderConnectionType>> ConnectionTypes
-    {
-        get;
-    } =
-    [
-        new(ProviderConnectionType.OpenAi, "OpenAI"),
-        new(ProviderConnectionType.AzureSpeech, "Azure Speech"),
-        new(ProviderConnectionType.OpenAiCompatible, "OpenAI-compatible")
-    ];
 
-    [ObservableProperty]
-    private IReadOnlyList<ProviderOption> profiles = [];
-    [ObservableProperty]
-    private ProviderOption? selectedProfile;
-    [ObservableProperty]
-    private string profileName = string.Empty;
-    [ObservableProperty]
-    private string endpoint = string.Empty;
-    [ObservableProperty]
-    private ProviderConnectionType connectionType;
-    [ObservableProperty]
-    private IReadOnlyList<ProviderModel> configuredModels = [];
-    [ObservableProperty]
-    private ProviderModel? selectedConfiguredModel;
-    [ObservableProperty]
-    private string newModelId = string.Empty;
-    [ObservableProperty]
-    private bool modelStt;
-    [ObservableProperty]
-    private bool modelTranslation;
-    [ObservableProperty]
-    private bool modelSpeech;
-    [ObservableProperty]
-    private bool modelStreaming = true;
     [ObservableProperty]
     private string status = string.Empty;
     [ObservableProperty]
     private bool busy;
 
-    public bool HasSelectedProfile => SelectedProfile is not null;
     public bool CanManage => !Busy && !shuttingDown;
-    public bool IsEditable => HasSelectedProfile && !Busy;
-    public string Heading => chinese ? "供應商連線" : "Provider connections";
-    public string AssignmentsHeading => chinese ? "服務指派" : "Service assignments";
-    public string NameLabel => chinese ? "名稱" : "Name";
-    public string EndpointLabel => chinese ? "服務網址" : "Endpoint";
-    public string ConnectionLabel => chinese ? "連線類型" : "Connection type";
-    public string ApiKeyLabel => chinese ? "API 金鑰（自動安全儲存）" : "API key (saved securely automatically)";
-    public string KeyStatus => storedKeys.Contains(SelectedProfile?.Id ?? Guid.Empty)
-        ? chinese ? "此 Windows 使用者已儲存金鑰；輸入新值可取代。" : "Key stored for this Windows user; enter a value to replace it."
-        : chinese ? "尚未儲存 API 金鑰。" : "No API key stored.";
-    public string AddLabel => chinese ? "新增供應商" : "Add provider";
-    public string DeleteLabel => chinese ? "刪除供應商" : "Delete provider";
-    public string RemoveKeyLabel => chinese ? "移除金鑰" : "Remove key";
     public string CheckSettingsLabel => chinese ? "測試設定" : "Test settings";
     public string CheckSettingsNotice => chinese
-        ? "測試會連線語音辨識服務，並傳送短句至翻譯服務；翻譯請求可能產生少量 API 費用。語音生成可另行試播。"
-        : "Testing connects to speech recognition and sends a short text to translation; the translation request may incur a small API charge. Use the separate speech playback test to check TTS.";
+        ? "測試會連線所選的語音辨識服務，並傳送短句至翻譯服務；翻譯請求可能產生少量 API 費用。語音生成可在其區塊內另行試播。"
+        : "Testing connects to the selected speech recognition model and sends a short text to translation; the translation request may incur a small API charge. Use the speech playback test in its section to check TTS.";
     public string TestAudioSttLabel => chinese ? "選音檔測試 STT" : "Test STT with audio file";
     public string TestAudioSttNotice => chinese
         ? "音檔會傳送至所選語音辨識服務。支援常見音訊格式，限 2 分鐘、30 MB；不會傳送至翻譯服務。可能產生 API 費用。"
         : "The audio file is sent to the selected speech recognition service. Common audio formats up to 2 minutes and 30 MB are supported. It is not sent to translation. API charges may apply.";
     public string TestSpeechLabel => chinese ? "試播語音生成" : "Test speech playback";
     public string TestSpeechNotice => chinese
-        ? "會將一段測試英文傳送至所選語音生成服務，並透過 Windows 預設輸出播放。可能產生 API 費用。"
-        : "A short English test phrase is sent to the assigned speech generation provider and played through the Windows default output. API charges may apply.";
-    public string ModelsLabel => chinese ? "模型與能力" : "Models and capabilities";
-    public string AddModelLabel => chinese ? "新增模型" : "Add model";
-    public string RemoveModelLabel => chinese ? "移除模型" : "Remove model";
-    public string ModelIdLabel => chinese ? "模型識別碼" : "Model ID";
-    public string StreamingLabel => chinese ? "串流／即時結果" : "Streaming / live results";
-    public string TranslationLabel => chinese ? "翻譯" : "Translation";
-    public string SpeechLabel => chinese ? "語音生成" : "Speech generation";
-    public string AssignmentHelp => chinese ? "為每個功能分別選擇供應商及模型。信心度不是必要條件。" : "Choose a provider and model for each function. Confidence scores are optional.";
-    public string ModelHelp => chinese
-        ? "自訂模型的能力由您宣告，尚未連線驗證。STT 模型必須支援即時結果。Azure 模型名稱代表服務預設系列。"
-        : "Custom-model capabilities are user-declared and unverified. STT needs live results. Azure model IDs represent service-default families.";
-    public string CapabilityTags => SelectedProfile?.Tags ?? string.Empty;
+        ? "會將一段測試英文傳送至所選語音生成服務，並透過所選輸出裝置播放。可能產生 API 費用。"
+        : "A short English test phrase is sent to the selected speech generation model and played through the selected output. API charges may apply.";
+    public string AddModelLabel => chinese ? "新增" : "Add";
+    public string AddChoiceLabel => chinese ? "從內建清單新增模型" : "Add a model from the built-in list";
+    public string CustomModelChoiceLabel => chinese ? "自訂模型 ID" : "custom model ID";
+    public string EmptySectionLabel => chinese ? "尚未新增模型。" : "No models added yet.";
+    public string UseLabel => chinese ? "啟用此模型（取消勾選即不啟用此功能）" : "Use this model (uncheck to leave this service off)";
+    public string NameLabel => chinese ? "名稱" : "Name";
+    public string ConnectionLabel => chinese ? "連線類型" : "Connection type";
+    public string EndpointLabel => chinese ? "服務網址" : "Endpoint";
+    public string ModelLabel => chinese ? "模型" : "Model";
+    public string ModelIdLabel => chinese ? "模型 ID（OpenAI 相容格式可自行輸入）" : "Model ID (free text for OpenAI-compatible)";
+    public string ApiKeyLabel => chinese ? "API 金鑰（自動安全儲存）" : "API key (saved securely automatically)";
+    public string RemoveKeyLabel => chinese ? "移除金鑰" : "Remove key";
+    public string DeleteLabel => chinese ? "刪除" : "Delete";
+    public string CopyToSttLabel => chinese ? "複製到 STT" : "Copy to STT";
+    public string CopyToTranslationLabel => chinese ? "複製到翻譯" : "Copy to Translation";
+    public string CopyToSpeechLabel => chinese ? "複製到 TTS" : "Copy to TTS";
+    public string CopyNotice => chinese
+        ? "複製會連同服務網址與金鑰建立獨立的新項目。"
+        : "Copying creates an independent entry with the same endpoint and key.";
+    public string NoDefaultPromptLabel => chinese ? "（無預設內容，留白即不送出）" : "(No default; leave blank to send nothing)";
+    public string TranscriptionPromptLabel => chinese ? "辨識提示（留白使用內建預設）" : "Transcription prompt (blank uses the built-in default)";
+    public string TranslationPromptLabel => chinese ? "翻譯指示（留白使用內建預設）" : "Translation instructions (blank uses the built-in default)";
+    public string SpeechPromptLabel => chinese ? "語音風格指示（選填）" : "Speech style instructions (optional)";
+    public string GroqSttNotice => chinese
+        ? "Groq 以短音訊分段更新，句子完成前會修正暫存文字。每次請求至少以 10 秒計費，暫存更新會增加用量；請確認帳戶速率限制。辨識提示請精簡（上限 224 tokens），建議使用中文詞彙。"
+        : "Groq updates short audio chunks and revises partial text before finalizing. Each request is billed for at least 10 seconds; partial updates increase usage. Check your account's rate limits. Keep prompts brief (224-token limit), using Mandarin vocabulary.";
 
-    private static ProviderConfiguration IncludeNewBuiltInModels(ProviderConfiguration configuration,
-        out bool changed)
+    public string RoleTitle(ProviderCapability role) => role switch
     {
-        bool updated = false;
-        ProviderProfile[] profiles = configuration.Profiles.Select(profile =>
-        {
-            if (!profile.IsBuiltIn)
-            {
-                return profile;
-            }
+        ProviderCapability.Stt => chinese ? "語音辨識 (STT)" : "Speech recognition (STT)",
+        ProviderCapability.Translation => chinese ? "翻譯 (Translate)" : "Translation",
+        _ => chinese ? "語音生成 (TTS)" : "Speech generation (TTS)"
+    };
 
-            bool migrateSpeechModel = profile.ConnectionType == ProviderConnectionType.OpenAi &&
-                profile.Models.Any(model => model.Id == "gpt-realtime-2.1-mini");
-            ProviderModel[] models = profile.Models
-                .Where(model => !migrateSpeechModel || model.Id != "gpt-realtime-2.1-mini")
-                .ToArray();
-            ProviderModel[] additions = ProviderCatalog.ModelsFor(profile.ConnectionType)
-                .Where(known => models.All(existing => existing.Id != known.Id)).ToArray();
-            if (!migrateSpeechModel && additions.Length == 0)
-            {
-                return profile;
-            }
+    public string RoleDescription(ProviderCapability role) => role switch
+    {
+        ProviderCapability.Stt => chinese
+            ? "新增語音辨識模型並勾選要啟用的一個。沒有勾選，語音辨識即未啟用，無法開始。"
+            : "Add speech recognition models and tick the one to use. With none ticked, speech recognition is off and Start is unavailable.",
+        ProviderCapability.Translation => chinese
+            ? "新增翻譯模型並勾選要啟用的一個。沒有勾選，則不翻譯；需先啟用 STT。"
+            : "Add translation models and tick the one to use. With none ticked, nothing is translated; it needs STT enabled.",
+        _ => chinese
+            ? "新增語音生成模型並勾選要啟用的一個。沒有勾選，則不播放語音；需先啟用翻譯。"
+            : "Add speech generation models and tick the one to use. With none ticked, no speech is played; it needs translation enabled."
+    };
 
-            updated = true;
-            return profile with
-            {
-                Models = [.. models, .. additions]
-            };
-        }).ToArray();
-        ServiceAssignment? speech = configuration.SpeechGeneration;
-        if (speech is not null && speech.ModelId == "gpt-realtime-2.1-mini" &&
-            profiles.Any(profile => profile.Id == speech.ProviderId && profile.IsBuiltIn &&
-                profile.ConnectionType == ProviderConnectionType.OpenAi))
-        {
-            speech = speech with
-            {
-                ModelId = "gpt-4o-mini-tts"
-            };
-            updated = true;
-        }
+    public string ConnectionTypeLabel(ProviderConnectionType type) => type switch
+    {
+        ProviderConnectionType.OpenAi => "OpenAI",
+        ProviderConnectionType.AzureSpeech => "Azure Speech",
+        ProviderConnectionType.Groq => "Groq",
+        _ => chinese ? "OpenAI 相容格式" : "OpenAI-compatible"
+    };
 
-        changed = updated;
-        return updated ? configuration with
-        {
-            Profiles = profiles,
-            SpeechGeneration = speech
-        } : configuration;
-    }
+    public string KeyStatusFor(Guid id) => storedKeys.Contains(id)
+        ? chinese ? "此 Windows 使用者已儲存金鑰；輸入新值可取代。" : "Key stored for this Windows user; enter a value to replace it."
+        : chinese ? "尚未儲存 API 金鑰。" : "No API key stored.";
+
+    public bool HasKey(Guid id) => storedKeys.Contains(id);
+
+    public bool CanCopy(ServiceModelViewModel source, ProviderCapability target) =>
+        source.Role != target && ProviderCatalog.SupportedCapabilities(source.ConnectionType).HasFlag(target) &&
+        (source.ConnectionType == ProviderConnectionType.OpenAiCompatible ||
+            ProviderCatalog.ModelsFor(source.ConnectionType, target).Length > 0);
 
     public void SetLanguage(bool useChinese)
     {
         chinese = useChinese;
-        ConnectionTypes[2].Label = chinese ? "OpenAI 相容格式" : "OpenAI-compatible";
         foreach (string property in new[]
         {
-            nameof(Heading), nameof(AssignmentsHeading), nameof(NameLabel), nameof(EndpointLabel), nameof(ConnectionLabel),
-            nameof(ApiKeyLabel), nameof(KeyStatus), nameof(AddLabel), nameof(DeleteLabel), nameof(RemoveKeyLabel),
-            nameof(CheckSettingsLabel), nameof(CheckSettingsNotice),
-            nameof(TestAudioSttLabel), nameof(TestAudioSttNotice),
-            nameof(TestSpeechLabel), nameof(TestSpeechNotice),
-            nameof(ModelsLabel), nameof(AddModelLabel), nameof(RemoveModelLabel), nameof(ModelIdLabel), nameof(StreamingLabel),
-            nameof(TranslationLabel), nameof(SpeechLabel), nameof(AssignmentHelp), nameof(ModelHelp)
+            nameof(CheckSettingsLabel), nameof(CheckSettingsNotice), nameof(TestAudioSttLabel), nameof(TestAudioSttNotice),
+            nameof(TestSpeechLabel), nameof(TestSpeechNotice), nameof(AddModelLabel), nameof(AddChoiceLabel),
+            nameof(CustomModelChoiceLabel), nameof(EmptySectionLabel), nameof(UseLabel), nameof(NameLabel),
+            nameof(ConnectionLabel), nameof(EndpointLabel), nameof(ModelLabel), nameof(ModelIdLabel), nameof(ApiKeyLabel),
+            nameof(RemoveKeyLabel), nameof(DeleteLabel), nameof(CopyToSttLabel), nameof(CopyToTranslationLabel),
+            nameof(CopyToSpeechLabel), nameof(CopyNotice), nameof(NoDefaultPromptLabel), nameof(TranscriptionPromptLabel),
+            nameof(TranslationPromptLabel), nameof(SpeechPromptLabel), nameof(GroqSttNotice)
         })
         {
             OnPropertyChanged(property);
         }
 
-        foreach (ServiceAssignmentViewModel assignment in Assignments)
+        foreach (ServiceSectionViewModel section in Sections)
         {
-            assignment.Refresh(State, chinese);
-        }
-    }
-
-    private static string Tags(ProviderProfile profile) => string.Join(" · ", ProviderCatalog.Roles
-        .Where(role => profile.Capabilities.HasFlag(role)).Select(role => role switch
-        {
-            ProviderCapability.Stt => "STT",
-            ProviderCapability.Translation => "Translation",
-            _ => "Speech generation"
-        }));
-
-    private void Refresh(Guid? select = null)
-    {
-        Guid? id = select ?? SelectedProfile?.Id;
-        refreshing = true;
-        try
-        {
-            Profiles = State.Profiles.Select(profile =>
-                Profiles.FirstOrDefault(option => option.Id == profile.Id && option.Name == profile.Name && option.Tags == Tags(profile))
-                ?? new ProviderOption(profile.Id, profile.Name, Tags(profile))).ToArray();
-            SelectedProfile = Profiles.FirstOrDefault(profile => profile.Id == id) ?? Profiles.FirstOrDefault();
-            LoadEditor();
-        }
-        finally
-        {
-            refreshing = false;
-        }
-
-        foreach (ServiceAssignmentViewModel assignment in Assignments)
-        {
-            assignment.Refresh(State, chinese);
-        }
-
-        SetLanguage(chinese);
-    }
-
-    private void LoadEditor()
-    {
-        ProviderProfile? profile = State.Profiles.FirstOrDefault(item => item.Id == SelectedProfile?.Id);
-        ProfileName = profile?.Name ?? string.Empty;
-        Endpoint = profile?.Endpoint ?? string.Empty;
-        ConnectionType = profile?.ConnectionType ?? ProviderConnectionType.OpenAiCompatible;
-        ConfiguredModels = profile?.Models ?? [];
-        SelectedConfiguredModel = null;
-        OnPropertyChanged(nameof(HasSelectedProfile));
-        OnPropertyChanged(nameof(IsEditable));
-        OnPropertyChanged(nameof(CapabilityTags));
-        OnPropertyChanged(nameof(KeyStatus));
-    }
-
-    partial void OnSelectedProfileChanged(ProviderOption? value)
-    {
-        if (!refreshing && value is not null)
-        {
-            refreshing = true;
-            LoadEditor();
-            refreshing = false;
-            Status = string.Empty;
+            section.RefreshLabels();
         }
     }
 
     partial void OnBusyChanged(bool value)
     {
-        OnPropertyChanged(nameof(IsEditable));
         OnPropertyChanged(nameof(CanManage));
         CheckSettingsCommand.NotifyCanExecuteChanged();
         TestAudioSttCommand.NotifyCanExecuteChanged();
         TestSpeechCommand.NotifyCanExecuteChanged();
     }
 
-    partial void OnProfileNameChanged(string value) => UpdateProfile();
-    partial void OnEndpointChanged(string value) => UpdateProfile();
-    partial void OnConnectionTypeChanged(ProviderConnectionType value) => UpdateProfile();
-
-    private bool Apply(ProviderConfiguration next, Guid? select = null)
+    private bool Apply(ProviderConfiguration next)
     {
         try
         {
@@ -287,7 +177,11 @@ public partial class ProviderSettingsViewModel : ObservableObject
             State = next;
             save(next);
             Status = chinese ? "設定已變更，請重新測試。" : "Settings changed; test them again.";
-            Refresh(select);
+            foreach (ServiceSectionViewModel section in Sections)
+            {
+                section.Sync(State);
+            }
+
             return true;
         }
         catch (InvalidDataException exception)
@@ -297,57 +191,62 @@ public partial class ProviderSettingsViewModel : ObservableObject
         }
     }
 
-    private void UpdateProfile()
+    private static ServiceSection Replace(ServiceSection section, Guid id, Func<ServiceModel, ServiceModel> update) =>
+        section with
+        {
+            Models = section.Models.Select(model => model.Id == id ? update(model) : model).ToArray()
+        };
+
+    public void UpdateEntry(ProviderCapability role, Guid id, Func<ServiceModel, ServiceModel> update)
     {
-        if (refreshing || SelectedProfile is null)
+        Apply(State.WithSection(role, Replace(State.SectionFor(role), id, update)));
+    }
+
+    public void SetActive(ProviderCapability role, Guid id)
+    {
+        Apply(State.WithSection(role, State.SectionFor(role) with
+        {
+            ActiveId = id
+        }));
+    }
+
+    public void ClearActive(ProviderCapability role, Guid id)
+    {
+        ServiceSection section = State.SectionFor(role);
+        if (section.ActiveId == id)
+        {
+            Apply(State.WithSection(role, section with
+            {
+                ActiveId = null
+            }));
+        }
+    }
+
+    public void AddEntry(ProviderCapability role, AddModelChoice choice)
+    {
+        ServiceModel entry = new(Guid.NewGuid(), ConnectionTypeLabel(choice.Type), choice.Type,
+            ProviderCatalog.DefaultEndpoint(choice.Type), choice.ModelId ?? string.Empty);
+        ServiceSection section = State.SectionFor(role);
+        Apply(State.WithSection(role, section with
+        {
+            Models = [.. section.Models, entry],
+            ActiveId = section.ActiveId ?? entry.Id
+        }));
+    }
+
+    public async Task DeleteEntryAsync(ProviderCapability role, Guid id)
+    {
+        if (Busy)
         {
             return;
         }
 
-        Guid id = SelectedProfile.Id;
-        ProviderProfile current = State.Profiles.Single(profile => profile.Id == id);
-        ProviderProfile updated = current with
+        ServiceSection section = State.SectionFor(role);
+        ProviderConfiguration next = State.WithSection(role, section with
         {
-            Name = ProfileName,
-            Endpoint = Endpoint,
-            ConnectionType = ConnectionType,
-            Models = current.ConnectionType == ConnectionType ? current.Models : ProviderCatalog.ModelsFor(ConnectionType)
-        };
-        Apply(State with
-        {
-            Profiles = State.Profiles.Select(profile => profile.Id == id ? updated : profile).ToArray()
-        }, id);
-    }
-
-    private void SetAssignment(ProviderCapability role, ServiceAssignment? assignment)
-    {
-        Apply(State.WithAssignment(role, assignment));
-    }
-
-    [RelayCommand]
-    private void AddProvider()
-    {
-        Guid id = Guid.NewGuid();
-        ProviderProfile profile = new(id, chinese ? "新供應商" : "New provider", ProviderConnectionType.OpenAiCompatible, "", []);
-        Apply(State with
-        {
-            Profiles = [.. State.Profiles, profile]
-        }, id);
-    }
-
-    [RelayCommand]
-    private async Task DeleteProviderAsync()
-    {
-        if (SelectedProfile is null || Busy)
-        {
-            return;
-        }
-
-        Guid id = SelectedProfile.Id;
-        ProviderConfiguration next = State with
-        {
-            Profiles = State.Profiles.Where(profile => profile.Id != id).ToArray()
-        };
+            Models = section.Models.Where(model => model.Id != id).ToArray(),
+            ActiveId = section.ActiveId == id ? null : section.ActiveId
+        });
         try
         {
             next.Validate();
@@ -356,8 +255,69 @@ public partial class ProviderSettingsViewModel : ObservableObject
             await credentials.DeleteKeyAsync(id);
             storedKeys.Remove(id);
             Apply(next);
+            if (section.ActiveId == id)
+            {
+                Status = chinese ? "已刪除使用中的模型；此服務目前未選擇模型。" : "The model in use was deleted; this service has no model selected.";
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Status = exception.Message;
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    public async Task CopyEntryAsync(ProviderCapability role, Guid id, ProviderCapability target)
+    {
+        ServiceModel? source = State.SectionFor(role).Models.FirstOrDefault(model => model.Id == id);
+        if (source is null || Busy)
+        {
+            return;
+        }
+
+        string? modelId = source.ConnectionType == ProviderConnectionType.OpenAiCompatible
+            ? source.ModelId : ProviderCatalog.ModelsFor(source.ConnectionType, target).FirstOrDefault()?.Id;
+        if (modelId is null)
+        {
+            Status = chinese ? "此連線類型沒有適用於該服務的內建模型。" : "This connection type has no built-in model for that service.";
+            return;
+        }
+
+        ServiceModel copy = source with
+        {
+            Id = Guid.NewGuid(),
+            ModelId = modelId,
+            Prompt = null,
+            KeySourceId = null
+        };
+        ServiceSection section = State.SectionFor(target);
+        try
+        {
+            Busy = true;
+            await FlushCredentialsAsync();
+            string? key = await credentials.ReadKeyAsync(source.Id);
+            if (!Apply(State.WithSection(target, section with
+            {
+                Models = [.. section.Models, copy],
+                ActiveId = section.ActiveId ?? copy.Id
+            })))
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(key))
+            {
+                await credentials.WriteKeyAsync(copy.Id, key);
+                storedKeys.Add(copy.Id);
+                Sections.Single(item => item.Role == target).Entries.Single(item => item.Id == copy.Id).RefreshLabels();
+            }
+
+            Status = chinese ? "已複製為獨立的新項目；請確認模型後重新測試。" : "Copied as an independent entry; check the model and test again.";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Status = exception.Message;
         }
@@ -459,8 +419,8 @@ public partial class ProviderSettingsViewModel : ObservableObject
         };
         string explanation = exception.Failure switch
         {
-            LiveAiFailure.MissingSelection => chinese ? "尚未選擇供應商或模型。" : "No provider or model is selected.",
-            LiveAiFailure.MissingKey => chinese ? "尚未儲存此供應商的 API 金鑰。" : "No API key is saved for this provider.",
+            LiveAiFailure.MissingSelection => chinese ? "尚未選擇使用的模型，或尚未填寫服務網址。" : "No model is selected, or its endpoint is blank.",
+            LiveAiFailure.MissingKey => chinese ? "尚未儲存此模型的 API 金鑰。" : "No API key is saved for this model.",
             LiveAiFailure.UnsupportedProvider => chinese ? "目前尚未支援此供應商或模型。" : "This provider or model is not supported yet.",
             LiveAiFailure.Authentication => chinese ? "金鑰或帳戶權限無效。" : "The key or account access was rejected.",
             LiveAiFailure.QuotaExceeded => chinese ? "帳戶額度不足。" : "The account quota is exhausted.",
@@ -517,65 +477,23 @@ public partial class ProviderSettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
-    private void AddModel()
-    {
-        if (SelectedProfile is null)
-        {
-            return;
-        }
-
-        ProviderCapability capabilities = (ModelStt ? ProviderCapability.Stt : ProviderCapability.None) |
-            (ModelTranslation ? ProviderCapability.Translation : ProviderCapability.None) |
-            (ModelSpeech ? ProviderCapability.SpeechGeneration : ProviderCapability.None);
-        ProviderProfile profile = State.Profiles.Single(item => item.Id == SelectedProfile.Id);
-        ProviderModel? known = ProviderCatalog.ModelsFor(profile.ConnectionType).FirstOrDefault(model => model.Id == NewModelId.Trim());
-        ProviderModel model = known ?? new(NewModelId.Trim(), capabilities, ModelStreaming);
-        ProviderProfile updated = profile with
-        {
-            Models = [.. profile.Models, model]
-        };
-        if (Apply(State with
-        {
-            Profiles = State.Profiles.Select(item => item.Id == profile.Id ? updated : item).ToArray()
-        }))
-        {
-            NewModelId = string.Empty;
-        }
-    }
-
-    [RelayCommand]
-    private void RemoveModel()
-    {
-        if (SelectedProfile is null || SelectedConfiguredModel is null)
-        {
-            return;
-        }
-
-        ProviderProfile profile = State.Profiles.Single(item => item.Id == SelectedProfile.Id);
-        ProviderProfile updated = profile with
-        {
-            Models = profile.Models.Where(model => model.Id != SelectedConfiguredModel.Id).ToArray()
-        };
-        Apply(State with
-        {
-            Profiles = State.Profiles.Select(item => item.Id == profile.Id ? updated : item).ToArray()
-        });
-    }
-
     public async Task InitializeCredentialsAsync()
     {
         try
         {
-            foreach (ProviderProfile profile in State.Profiles)
+            foreach (ServiceModel entry in State.AllModels)
             {
-                if (await credentials.HasKeyAsync(profile.Id))
+                if (await credentials.HasKeyAsync(entry.Id))
                 {
-                    storedKeys.Add(profile.Id);
+                    storedKeys.Add(entry.Id);
                 }
             }
 
-            OnPropertyChanged(nameof(KeyStatus));
+            await MigrateLegacyKeysAsync();
+            foreach (ServiceSectionViewModel section in Sections)
+            {
+                section.RefreshLabels();
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -583,15 +501,54 @@ public partial class ProviderSettingsViewModel : ObservableObject
         }
     }
 
-    public void QueueApiKey(string key)
+    // Settings saved before service-based models keyed credentials by provider connection; copy each key once.
+    private async Task MigrateLegacyKeysAsync()
     {
-        if (shuttingDown || SelectedProfile is null || string.IsNullOrEmpty(key))
+        ServiceModel[] pending = State.AllModels.Where(entry => entry.KeySourceId is not null).ToArray();
+        if (pending.Length == 0)
+        {
+            return;
+        }
+
+        foreach (ServiceModel entry in pending)
+        {
+            Guid source = entry.KeySourceId!.Value;
+            if (!storedKeys.Contains(entry.Id) && await credentials.HasKeyAsync(source))
+            {
+                string? key = await credentials.ReadKeyAsync(source);
+                if (!string.IsNullOrEmpty(key))
+                {
+                    await credentials.WriteKeyAsync(entry.Id, key);
+                    storedKeys.Add(entry.Id);
+                }
+            }
+        }
+
+        ProviderConfiguration next = State;
+        foreach (ProviderCapability role in ProviderCatalog.Roles)
+        {
+            next = next.WithSection(role, next.SectionFor(role) with
+            {
+                Models = next.SectionFor(role).Models.Select(model => model with { KeySourceId = null }).ToArray()
+            });
+        }
+
+        State = next;
+        save(next);
+        foreach (Guid source in pending.Select(entry => entry.KeySourceId!.Value).Distinct())
+        {
+            await credentials.DeleteKeyAsync(source);
+        }
+    }
+
+    public void QueueApiKey(Guid id, string key)
+    {
+        if (shuttingDown || string.IsNullOrEmpty(key) || State.AllModels.All(entry => entry.Id != id))
         {
             return;
         }
 
         Status = chinese ? "設定已變更，請重新測試。" : "Settings changed; test them again.";
-        Guid id = SelectedProfile.Id;
         if (keyWrites.TryGetValue(id, out var previous))
         {
             previous.Cancellation.Cancel();
@@ -614,7 +571,7 @@ public partial class ProviderSettingsViewModel : ObservableObject
                 await credentials.WriteKeyAsync(id, key);
                 storedKeys.Add(id);
                 Status = chinese ? "設定已變更，請重新測試。" : "Settings changed; test them again.";
-                OnPropertyChanged(nameof(KeyStatus));
+                RefreshKeyStatus(id);
             }
             finally
             {
@@ -623,11 +580,19 @@ public partial class ProviderSettingsViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // A newer edit for the same provider replaces this draft.
+            // A newer edit for the same entry replaces this draft.
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Status = exception.Message;
+        }
+    }
+
+    private void RefreshKeyStatus(Guid id)
+    {
+        foreach (ServiceModelViewModel entry in Sections.SelectMany(section => section.Entries).Where(item => item.Id == id))
+        {
+            entry.RefreshLabels();
         }
     }
 
@@ -646,22 +611,15 @@ public partial class ProviderSettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
-    private async Task RemoveKeyAsync()
+    public async Task RemoveKeyAsync(Guid id)
     {
-        if (SelectedProfile is null)
-        {
-            return;
-        }
-
-        Guid id = SelectedProfile.Id;
         try
         {
             Busy = true;
             await FlushCredentialsAsync();
             await credentials.DeleteKeyAsync(id);
             storedKeys.Remove(id);
-            OnPropertyChanged(nameof(KeyStatus));
+            RefreshKeyStatus(id);
             Status = string.Empty;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

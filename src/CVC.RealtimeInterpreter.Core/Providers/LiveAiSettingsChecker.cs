@@ -10,8 +10,11 @@ public sealed class LiveAiSettingsChecker(ILiveAiServiceFactory services)
             await transcription.ConnectAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        await prepared.Translation.TranslateAsync(
-            new TranscriptionUpdate(Guid.NewGuid(), 1, "這是一則翻譯連線測試。", true, null), cancellationToken)
-            .ConfigureAwait(false);
+        if (prepared.Translation is not null)
+        {
+            await prepared.Translation.TranslateAsync(
+                new TranscriptionUpdate(Guid.NewGuid(), 1, "這是一則翻譯連線測試。", true, null), cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 }

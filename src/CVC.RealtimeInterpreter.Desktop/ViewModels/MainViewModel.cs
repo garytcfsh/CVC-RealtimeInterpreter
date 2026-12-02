@@ -59,8 +59,10 @@ public partial class MainViewModel : ObservableObject
                     Providers = configuration
                 };
                 UpdateSettings();
+                RefreshServiceStatus();
             }, UseChinese, settingsChecker, audioFileSttTester, speechOutputTester, () => Voice,
             () => audioOutputDeviceId);
+        RefreshServiceStatus();
         InitializeLiveSession(liveSession);
     }
 
@@ -113,21 +115,6 @@ public partial class MainViewModel : ObservableObject
     private SpeechVoice voice;
 
     [ObservableProperty]
-    private bool isSpeechMode;
-
-    public bool IsDisplayOnly
-    {
-        get => !IsSpeechMode;
-        set
-        {
-            if (value)
-            {
-                IsSpeechMode = false;
-            }
-        }
-    }
-
-    [ObservableProperty]
     private double transcriptFontSize;
 
     [ObservableProperty]
@@ -164,15 +151,14 @@ public partial class MainViewModel : ObservableObject
     public string GeneralLabel => UseChinese ? "一般" : "General";
     public string AiLabel => "AI";
     public string PreviewNotice => UseChinese
-        ? "開始後，音訊會傳送至語音辨識服務，辨識文字會傳送至翻譯服務。選擇「階段 2 · AI 語音」後，英文翻譯會傳送至語音生成服務並播放。音訊不會儲存；文字目前僅保留在此視窗。"
-        : "Start sends audio to speech recognition and recognized text to translation. In Stage 2, English translations are sent to the speech provider and played. Audio is not recorded; transcripts remain in this window.";
+        ? "開始後，音訊會傳送至已啟用的語音辨識服務；若已啟用翻譯，辨識文字會傳送至翻譯服務；若再啟用語音生成，英文翻譯會傳送至語音生成服務並播放。在設定 → AI 不選擇模型，即不啟用該功能。音訊不會儲存；文字目前僅保留在此視窗。"
+        : "Start sends audio to the enabled speech recognition service. Recognized text goes to translation when it is enabled, and English translations are sent to speech generation and played when that is enabled too. A service with no model selected in Settings → AI is not enabled. Audio is not recorded; transcripts remain in this window.";
     public string ReturnToLiveLabel => UseChinese ? "返回最新句子" : "Return to live";
     public string RetrySpeechLabel => UseChinese ? "重試語音" : "Retry speech";
     public string StartLabel => UseChinese ? "開始" : "Start";
     public string StopLabel => UseChinese ? "停止" : "Stop";
-    public string ModeLabel => UseChinese ? "模式" : "Mode";
-    public string StageOneLabel => UseChinese ? "階段 1 · 僅顯示" : "Stage 1 · Display only";
-    public string StageTwoLabel => UseChinese ? "階段 2 · AI 語音" : "Stage 2 · AI speech";
+    public string NoticeCollapseLabel => UseChinese ? "收合訊息" : "Collapse message";
+    public string NoticeExpandLabel => UseChinese ? "顯示訊息" : "Show message";
     public string ThemeLabel => UseChinese ? "佈景主題" : "Theme";
     public string LanguageLabel => UseChinese ? "介面語言" : "Interface language";
     public string TextSizeLabel => UseChinese ? "文字大小（兩欄同步）" : "Text size (both columns)";
@@ -180,8 +166,8 @@ public partial class MainViewModel : ObservableObject
     public string StaleLabel => UseChinese ? "過期語音門檻（秒）" : "Stale audio threshold (seconds)";
     public string StorageLabel => UseChinese ? "資料儲存位置" : "Data location";
     public string ProviderNotice => UseChinese
-        ? "即時語音辨識支援 OpenAI gpt-live-transcribe，翻譯支援 OpenAI 或相容的 Chat Completions 服務。語音生成支援 OpenAI 相容的 Audio Speech API。變更會在下一次開始或下一句語音時套用。"
-        : "Live speech recognition supports OpenAI gpt-live-transcribe; translation supports OpenAI or compatible Chat Completions services. Speech generation supports the OpenAI-compatible Audio Speech API. Changes apply on next Start or speech generation.";
+        ? "語音辨識支援 OpenAI gpt-live-transcribe 與 Groq Whisper（短分段更新）。翻譯支援 OpenAI 或相容的 Chat Completions 服務。語音生成支援 OpenAI 相容的 Audio Speech API。變更會在下一次開始或下一句語音時套用。"
+        : "Speech recognition supports OpenAI gpt-live-transcribe and Groq Whisper (short chunk updates). Translation supports OpenAI or compatible Chat Completions services. Speech generation supports the OpenAI-compatible Audio Speech API. Changes apply on next Start or speech generation.";
     public string SaveNotice => UseChinese ? "設定會自動儲存。" : "Settings save automatically.";
     public string OutputLabel => UseChinese ? "音訊輸出" : "Audio output";
     public string RefreshOutputsLabel => UseChinese ? "重新整理" : "Refresh";
@@ -196,7 +182,9 @@ public partial class MainViewModel : ObservableObject
                 : AudioOutputDevices.FirstOrDefault(device => device.Id == audioOutputDeviceId) is { } selected
                 ? (UseChinese ? $"已選擇：{selected.Name}" : $"Selected: {selected.Name}")
                 : (UseChinese ? "選定的輸出裝置目前無法使用。" : "The selected output device is unavailable."));
-    public string EmptyNotice => audioSnapshot.State == AudioInputState.Capturing
+    public string EmptyNotice => !SttEnabled
+        ? UseChinese ? "語音辨識 (STT) 未啟用。請在設定 → AI 選擇 STT 模型。" : "Speech recognition (STT) is not enabled. Select an STT model in Settings → AI."
+        : audioSnapshot.State == AudioInputState.Capturing
         ? UseChinese ? "聆聽中，等待說話…" : "Listening; waiting for speech…"
         : UseChinese ? "選擇輸入並設定 AI 服務後按開始。" : "Choose an input, configure AI services, then Start.";
 
@@ -214,8 +202,8 @@ public partial class MainViewModel : ObservableObject
         foreach (string name in new[]
         {
             nameof(UseChinese), nameof(CurrentPageTitle), nameof(HomeLabel), nameof(LiveTitle), nameof(SettingsTitle), nameof(PreviewNotice),
-            nameof(ReturnToLiveLabel), nameof(StartLabel),
-            nameof(StopLabel), nameof(ModeLabel), nameof(StageOneLabel), nameof(StageTwoLabel),
+            nameof(ReturnToLiveLabel), nameof(StartLabel), nameof(NoticeCollapseLabel), nameof(NoticeExpandLabel),
+            nameof(StopLabel),
             nameof(ThemeLabel), nameof(LanguageLabel), nameof(TextSizeLabel), nameof(VoiceLabel),
             nameof(StaleLabel), nameof(StorageLabel), nameof(ProviderNotice), nameof(SaveNotice), nameof(EmptyNotice),
             nameof(GeneralLabel), nameof(AiLabel), nameof(RetrySpeechLabel), nameof(OutputLabel),
@@ -239,6 +227,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         RetrySpeechCommand.NotifyCanExecuteChanged();
+        RefreshServiceStatus();
         UpdateSettings();
     }
 
@@ -255,36 +244,6 @@ public partial class MainViewModel : ObservableObject
     partial void OnVoiceChanged(SpeechVoice value)
     {
         UpdateSettings();
-    }
-
-    partial void OnIsSpeechModeChanged(bool value)
-    {
-        OnPropertyChanged(nameof(IsDisplayOnly));
-        if (value)
-        {
-            foreach (TranscriptSegment segment in Segments.Where(IsSpeechReady).ToArray())
-            {
-                if (segment.SpeechOutputState == SpeechOutputState.Failed)
-                {
-                    UpdateSpeechFailure(segment.Id, segment.SpeechOutputFailure);
-                }
-                else
-                {
-                    QueueSpeech(segment);
-                }
-            }
-        }
-        else
-        {
-            CancelSpeechJobs();
-            foreach (TranscriptSegment segment in Segments.Where(item => item.SpeechOutputState is
-                SpeechOutputState.Queued or SpeechOutputState.Generating or SpeechOutputState.Playing).ToArray())
-            {
-                UpdateSpeechState(segment.Id, SpeechOutputState.NotRequested);
-            }
-        }
-
-        RetrySpeechCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnTranscriptFontSizeChanged(double value)
@@ -306,6 +265,8 @@ public partial class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(AudioOutputStatus));
             UpdateSettings();
         }
+
+        OnPropertyChanged(nameof(OutputDestinationDetails));
     }
 
     private void InitializeAudioOutputOptions()
@@ -383,6 +344,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(AudioOutputStatus));
+        OnPropertyChanged(nameof(OutputDestinationDetails));
     }
 
     private void UpdateSettings()

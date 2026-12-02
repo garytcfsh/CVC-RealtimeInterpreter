@@ -5,7 +5,7 @@ using NAudio.Wave;
 
 namespace CVC.RealtimeInterpreter.Core.Platforms.Windows;
 
-/// <summary>Windows endpoints only; never follows the default device or writes audio to disk.</summary>
+/// <summary>Windows recording endpoints and application loopback; never writes audio to disk.</summary>
 public sealed class WindowsAudioInputBackend : IAudioInputBackend
 {
     private MMDeviceEnumerator? notificationsEnumerator;
@@ -29,6 +29,7 @@ public sealed class WindowsAudioInputBackend : IAudioInputBackend
                 }
             }
 
+            results.AddRange(WindowsApplicationAudioInputs.Enumerate(enumerator));
             return results.OrderBy(device => device.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
         }
         catch (Exception exception) when (IsAudioException(exception))
@@ -51,12 +52,23 @@ public sealed class WindowsAudioInputBackend : IAudioInputBackend
         notifications.DeviceStateChanged += (_, _) => DevicesChanged?.Invoke();
     }
 
-    public Task<IAudioCaptureSource> OpenAsync(string deviceId) => Task.Run<IAudioCaptureSource>(() =>
+    public Task<IAudioCaptureSource> OpenAsync(string deviceId) => Task.Run<IAudioCaptureSource>(async () =>
     {
         MMDevice? device = null;
         WasapiRecorder? recorder = null;
         try
         {
+            if (ApplicationAudioInputId.TryParse(deviceId, out ApplicationAudioInputId? application))
+            {
+                using var process = WindowsApplicationAudioInputs.OpenProcess(application!);
+                recorder = await new WasapiRecorderBuilder()
+                    .WithProcessLoopback((uint)process.Id)
+                    .WithBufferLength(50)
+                    .WithFormat(new WaveFormat(24000, 16, 1))
+                    .BuildAsync().ConfigureAwait(false);
+                return new WindowsCaptureSource(null, recorder, application);
+            }
+
             using MMDeviceEnumerator enumerator = new();
             device = enumerator.GetDevice(deviceId);
             if (device.State != DeviceState.Active || device.DataFlow != DataFlow.Capture)
@@ -110,12 +122,15 @@ public sealed class WindowsAudioInputBackend : IAudioInputBackend
 
     private sealed class WindowsCaptureSource : IAudioCaptureSource
     {
-        private readonly MMDevice device;
+        private readonly MMDevice? device;
         private readonly WasapiRecorder recorder;
         private readonly AudioInputFormat format;
+        private readonly ApplicationAudioInputId? application;
+        private Timer? processTimer;
 
-        public WindowsCaptureSource(MMDevice device, WasapiRecorder recorder)
+        public WindowsCaptureSource(MMDevice? device, WasapiRecorder recorder, ApplicationAudioInputId? application = null)
         {
+            this.application = application;
             this.device = device;
             this.recorder = recorder;
             WaveFormat waveFormat = recorder.WaveFormat;
@@ -153,7 +168,16 @@ public sealed class WindowsAudioInputBackend : IAudioInputBackend
         {
             try
             {
+                if (application is not null)
+                {
+                    using var process = WindowsApplicationAudioInputs.OpenProcess(application);
+                }
+
                 recorder.StartRecording();
+                if (application is not null)
+                {
+                    processTimer = new Timer(CheckProcess, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+                }
             }
             catch (Exception exception) when (IsAudioException(exception))
             {
@@ -161,14 +185,32 @@ public sealed class WindowsAudioInputBackend : IAudioInputBackend
             }
         });
 
+        private void CheckProcess(object? state)
+        {
+            try
+            {
+                using var process = WindowsApplicationAudioInputs.OpenProcess(application!);
+            }
+            catch (AudioInputException)
+            {
+                Stopped?.Invoke(AudioInputFailure.DeviceUnavailable);
+            }
+        }
+
         public Task StopAsync()
         {
+            processTimer?.Change(Timeout.Infinite, Timeout.Infinite);
             recorder.StopRecording();
             return Task.CompletedTask;
         }
 
         public async ValueTask DisposeAsync()
         {
+            if (processTimer is not null)
+            {
+                await processTimer.DisposeAsync().ConfigureAwait(false);
+            }
+
             recorder.DataAvailable -= OnDataAvailable;
             recorder.RecordingStopped -= OnRecordingStopped;
             try
@@ -177,7 +219,7 @@ public sealed class WindowsAudioInputBackend : IAudioInputBackend
             }
             finally
             {
-                device.Dispose();
+                device?.Dispose();
             }
         }
     }

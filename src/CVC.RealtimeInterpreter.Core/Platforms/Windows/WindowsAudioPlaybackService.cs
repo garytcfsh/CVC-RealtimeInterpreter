@@ -6,8 +6,12 @@ using CVC.RealtimeInterpreter.Core.Audio;
 
 namespace CVC.RealtimeInterpreter.Core.Platforms.Windows;
 
-public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioOutputDeviceProvider
+public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioOutputDeviceProvider, IAudioOutputLevelSource
 {
+    private AudioSignalMeter? outputMeter;
+
+    public AudioSignalLevel ReadSignalLevel() => Volatile.Read(ref outputMeter)?.Read() ?? AudioSignalLevel.Empty;
+
     public Task<IReadOnlyList<AudioOutputDevice>> GetDevicesAsync(CancellationToken cancellationToken = default) =>
         Task.Run<IReadOnlyList<AudioOutputDevice>>(() =>
         {
@@ -47,7 +51,7 @@ public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioO
         }
     }
 
-    private static async Task PlayCoreAsync(ReadOnlyMemory<byte> waveAudio, string? outputDeviceId,
+    private async Task PlayCoreAsync(ReadOnlyMemory<byte> waveAudio, string? outputDeviceId,
         CancellationToken cancellationToken)
     {
         using MemoryStream data = new(waveAudio.ToArray(), writable: false);
@@ -72,9 +76,11 @@ public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioO
         TaskCompletionSource<Exception?> stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
         EventHandler<StoppedEventArgs> handler = (_, args) => stopped.TrySetResult(args.Exception);
         output.PlaybackStopped += handler;
+        AudioSignalMeter meter = new();
+        Volatile.Write(ref outputMeter, meter);
         try
         {
-            output.Init(reader);
+            output.Init(new MeteredWaveProvider(reader, meter));
             cancellationToken.ThrowIfCancellationRequested();
             output.Play();
             using CancellationTokenRegistration registration = cancellationToken.Register(output.Stop);
@@ -86,7 +92,29 @@ public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioO
         }
         finally
         {
+            Interlocked.CompareExchange(ref outputMeter, null, meter);
             output.PlaybackStopped -= handler;
+        }
+    }
+
+    private sealed class MeteredWaveProvider(IWaveProvider source, AudioSignalMeter meter) : IWaveProvider
+    {
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public int Read(Span<byte> buffer)
+        {
+            int read = source.Read(buffer);
+            AudioSampleEncoding encoding = WaveFormat.Encoding switch
+            {
+                WaveFormatEncoding.Pcm => AudioSampleEncoding.Pcm,
+                WaveFormatEncoding.IeeeFloat => AudioSampleEncoding.Float,
+                _ => (AudioSampleEncoding)(-1)
+            };
+            meter.Measure(buffer[..read],
+                new(WaveFormat.SampleRate, WaveFormat.Channels, WaveFormat.BitsPerSample, encoding));
+            return read;
         }
     }
 }

@@ -178,10 +178,8 @@ public sealed class OpenAiLiveProcessingTests
         FakeSpeechHttp handler = new(HttpStatusCode.OK, wav);
         using HttpClient http = new(handler);
         OpenAiSpeechSynthesisServiceFactory factory = new(credentials, http);
-        ProviderConfiguration configuration = ProviderCatalog.CreateDefaults();
-        Guid providerId = configuration.Profiles[0].Id;
-        configuration = configuration.WithAssignment(ProviderCapability.SpeechGeneration,
-            new(providerId, "gpt-4o-mini-tts"));
+        ProviderConfiguration configuration = Section(ProviderCapability.SpeechGeneration,
+            ProviderConnectionType.OpenAi, "gpt-4o-mini-tts", "Speak warmly.");
 
         ISpeechSynthesisService service = await factory.CreateAsync(configuration);
         await service.SynthesizeAsync(new(Guid.NewGuid(), 1, 1, "", "Test.", true), SpeechVoice.Male);
@@ -189,6 +187,7 @@ public sealed class OpenAiLiveProcessingTests
         Assert.Equal(1, credentials.Reads);
         Assert.Equal(new Uri("https://api.openai.com/v1/audio/speech"), handler.Endpoint);
         Assert.StartsWith("Bearer ", handler.Authorization);
+        Assert.Contains("\"instructions\":\"Speak warmly.\"", handler.Body);
     }
 
     [Theory]
@@ -216,14 +215,63 @@ public sealed class OpenAiLiveProcessingTests
         };
         using HttpClient http = new(new FakeHttp(HttpStatusCode.OK, "{}"));
         FakeTransport transport = new();
-        OpenAiLiveServiceFactory factory = new(credentials, http, () => transport);
+        LiveAiServiceFactory factory = new(credentials, http, () => transport);
         ProviderConfiguration configuration = Assigned();
         PreparedLiveAiServices prepared = await factory.PrepareAsync(configuration, CancellationToken.None);
-        Assert.Equal(1, credentials.Reads);
-        Assert.Null(configuration.SpeechGeneration);
+        Assert.Equal(2, credentials.Reads);
+        Assert.Empty(configuration.SpeechGeneration.Models);
         await using ILiveTranscriptionConnection connection = prepared.CreateTranscription();
         await connection.ConnectAsync(CancellationToken.None);
         Assert.Equal("wss://api.openai.com/v1/realtime?intent=transcription", transport.Endpoint!.AbsoluteUri);
+        using JsonDocument session = JsonDocument.Parse(transport.Sent[0]);
+        Assert.Equal("Use Traditional Chinese.", session.RootElement.GetProperty("session").GetProperty("audio")
+            .GetProperty("input").GetProperty("transcription").GetProperty("prompt").GetString());
+    }
+
+    [Fact]
+    public async Task Factory_enables_only_STT_when_translation_has_no_selected_model()
+    {
+        FakeCredentials credentials = new()
+        {
+            Key = "synthetic"
+        };
+        using HttpClient http = new(new FakeHttp(HttpStatusCode.OK, "{}"));
+        LiveAiServiceFactory factory = new(credentials, http, () => new FakeTransport());
+        ProviderConfiguration configuration = Assigned() with
+        {
+            Translation = new()
+        };
+
+        PreparedLiveAiServices prepared = await factory.PrepareAsync(configuration, CancellationToken.None);
+
+        Assert.Null(prepared.Translation);
+        Assert.Equal(1, credentials.Reads);
+        ProviderConfiguration noStt = Assigned() with
+        {
+            Stt = new()
+        };
+        LiveAiException missing = await Assert.ThrowsAsync<LiveAiException>(() => factory.PrepareAsync(noStt, CancellationToken.None));
+        Assert.Equal(LiveAiFailure.MissingSelection, missing.Failure);
+        Assert.Equal(ProviderCapability.Stt, missing.Role);
+    }
+
+    [Fact]
+    public async Task Translation_sends_the_configured_or_default_system_prompt()
+    {
+        FakeHttp handler = new(HttpStatusCode.OK, """{"choices":[{"message":{"content":"Hello"}}]}""");
+        using HttpClient http = new(handler);
+        OpenAiTranslationService custom = new(http, new("https://example.test/v1/chat/completions"), "key", "model", "Be brief.");
+        await custom.TranslateAsync(new(Guid.NewGuid(), 1, "你好", true, null));
+        using (JsonDocument body = JsonDocument.Parse(handler.Body!))
+        {
+            Assert.Equal("Be brief.", body.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
+        }
+
+        OpenAiTranslationService defaults = new(http, new("https://example.test/v1/chat/completions"), "key", "model");
+        await defaults.TranslateAsync(new(Guid.NewGuid(), 1, "你好", true, null));
+        using JsonDocument defaultBody = JsonDocument.Parse(handler.Body!);
+        Assert.Equal(ProviderCatalog.DefaultTranslationPrompt,
+            defaultBody.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
     }
 
     [Fact]
@@ -231,34 +279,46 @@ public sealed class OpenAiLiveProcessingTests
     {
         FakeCredentials credentials = new();
         using HttpClient http = new(new FakeHttp(HttpStatusCode.OK, "{}"));
-        OpenAiLiveServiceFactory factory = new(credentials, http);
+        LiveAiServiceFactory factory = new(credentials, http);
         LiveAiException missing = await Assert.ThrowsAsync<LiveAiException>(() => factory.PrepareAsync(Assigned(), CancellationToken.None));
         Assert.Equal(LiveAiFailure.MissingKey, missing.Failure);
         LiveAiException unassigned = await Assert.ThrowsAsync<LiveAiException>(() => factory.PrepareAsync(new(), CancellationToken.None));
         Assert.Equal(LiveAiFailure.MissingSelection, unassigned.Failure);
         ProviderConfiguration configuration = Assigned();
-        ProviderProfile azure = configuration.Profiles[1] with
-        {
-            Endpoint = "https://example.test"
-        };
+        ServiceModel azure = new(Guid.NewGuid(), "Azure", ProviderConnectionType.AzureSpeech,
+            "https://example.test", "standard-realtime");
         configuration = configuration with
         {
-            Profiles = [configuration.Profiles[0], azure],
-            Stt = new(azure.Id, "standard-realtime")
+            Stt = new()
+            {
+                Models = [azure],
+                ActiveId = azure.Id
+            }
         };
         LiveAiException unsupported = await Assert.ThrowsAsync<LiveAiException>(() => factory.PrepareAsync(configuration, CancellationToken.None));
         Assert.Equal(LiveAiFailure.UnsupportedProvider, unsupported.Failure);
         Assert.Equal(1, credentials.Reads);
     }
 
+    private static ProviderConfiguration Section(ProviderCapability role, ProviderConnectionType type,
+        string modelId, string? prompt = null)
+    {
+        ServiceModel entry = new(Guid.NewGuid(), type.ToString(), type, ProviderCatalog.DefaultEndpoint(type), modelId, prompt);
+        return new ProviderConfiguration().WithSection(role, new()
+        {
+            Models = [entry],
+            ActiveId = entry.Id
+        });
+    }
+
     private static ProviderConfiguration Assigned()
     {
-        ProviderConfiguration configuration = ProviderCatalog.CreateDefaults();
-        Guid id = configuration.Profiles[0].Id;
+        ProviderConfiguration configuration = Section(ProviderCapability.Stt, ProviderConnectionType.OpenAi,
+            "gpt-live-transcribe", "Use Traditional Chinese.");
+        ProviderConfiguration translation = Section(ProviderCapability.Translation, ProviderConnectionType.OpenAi, "gpt-4.1");
         return configuration with
         {
-            Stt = new(id, "gpt-live-transcribe"),
-            Translation = new(id, "gpt-4.1")
+            Translation = translation.Translation
         };
     }
 

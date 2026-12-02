@@ -6,8 +6,8 @@ using CVC.RealtimeInterpreter.Core.Transcripts;
 
 namespace CVC.RealtimeInterpreter.Core.Providers.OpenAi;
 
-public sealed class OpenAiSpeechSynthesisService(HttpClient http, Uri endpoint, string key, string model)
-    : ISpeechSynthesisService
+public sealed class OpenAiSpeechSynthesisService(HttpClient http, Uri endpoint, string key, string model,
+    string? instructions = null) : ISpeechSynthesisService
 {
     private const int MaximumAudioBytes = 20 * 1024 * 1024;
     private const int MaximumErrorBytes = 64 * 1024;
@@ -22,13 +22,19 @@ public sealed class OpenAiSpeechSynthesisService(HttpClient http, Uri endpoint, 
 
         using HttpRequestMessage request = new(HttpMethod.Post, endpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        request.Content = JsonContent.Create(new
+        Dictionary<string, object> payload = new()
         {
-            model,
-            input = segment.English,
-            voice = voice == SpeechVoice.Male ? "onyx" : "nova",
-            response_format = "wav"
-        });
+            ["model"] = model,
+            ["input"] = segment.English,
+            ["voice"] = voice == SpeechVoice.Male ? "onyx" : "nova",
+            ["response_format"] = "wav"
+        };
+        if (!string.IsNullOrWhiteSpace(instructions))
+        {
+            payload["instructions"] = instructions;
+        }
+
+        request.Content = JsonContent.Create(payload);
 
         try
         {
@@ -96,7 +102,7 @@ public sealed class OpenAiSpeechSynthesisServiceFactory(IProviderCredentialStore
     public async Task<ISpeechSynthesisService> CreateAsync(ProviderConfiguration configuration,
         CancellationToken cancellationToken = default)
     {
-        (ProviderProfile profile, ProviderModel model) assignment;
+        ResolvedService assignment;
         try
         {
             assignment = configuration.Resolve(ProviderCapability.SpeechGeneration);
@@ -106,7 +112,7 @@ public sealed class OpenAiSpeechSynthesisServiceFactory(IProviderCredentialStore
             throw new LiveAiException(LiveAiFailure.MissingSelection, ProviderCapability.SpeechGeneration);
         }
 
-        if (assignment.profile.ConnectionType is not (ProviderConnectionType.OpenAi or ProviderConnectionType.OpenAiCompatible))
+        if (assignment.Entry.ConnectionType is not (ProviderConnectionType.OpenAi or ProviderConnectionType.OpenAiCompatible))
         {
             throw new LiveAiException(LiveAiFailure.UnsupportedProvider, ProviderCapability.SpeechGeneration);
         }
@@ -114,7 +120,7 @@ public sealed class OpenAiSpeechSynthesisServiceFactory(IProviderCredentialStore
         string? key;
         try
         {
-            key = await credentials.ReadKeyAsync(assignment.profile.Id).ConfigureAwait(false);
+            key = await credentials.ReadKeyAsync(assignment.Entry.Id).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -132,8 +138,8 @@ public sealed class OpenAiSpeechSynthesisServiceFactory(IProviderCredentialStore
             throw new LiveAiException(LiveAiFailure.Authentication, ProviderCapability.SpeechGeneration);
         }
 
-        Uri endpoint = new(new Uri(assignment.profile.Endpoint.TrimEnd('/') + "/"), "audio/speech");
+        Uri endpoint = new(new Uri(assignment.Entry.Endpoint.TrimEnd('/') + "/"), "audio/speech");
         cancellationToken.ThrowIfCancellationRequested();
-        return new OpenAiSpeechSynthesisService(http, endpoint, key, assignment.model.Id);
+        return new OpenAiSpeechSynthesisService(http, endpoint, key, assignment.Model.Id, assignment.Prompt);
     }
 }

@@ -1,6 +1,6 @@
-using System.Windows.Controls;
 using System.Windows;
-using System.ComponentModel;
+using System.Windows.Controls;
+using System.Windows.Media;
 using Microsoft.Win32;
 using CVC.RealtimeInterpreter.Desktop.ViewModels;
 
@@ -9,47 +9,35 @@ namespace CVC.RealtimeInterpreter.Desktop.Views.Pages;
 public partial class AiSettingsPage : Page
 {
     private readonly ProviderSettingsViewModel providers;
-    private bool clearingKey;
+
     public AiSettingsPage(MainViewModel viewModel)
     {
         DataContext = viewModel;
         InitializeComponent();
         providers = viewModel.Providers;
-        Loaded += (_, _) => providers.PropertyChanged += Providers_PropertyChanged;
-        Unloaded += (_, _) =>
-        {
-            providers.PropertyChanged -= Providers_PropertyChanged;
-            ClearKeyEditor();
-        };
-    }
-
-    private void Providers_PropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(ProviderSettingsViewModel.SelectedProfile))
-        {
-            ClearKeyEditor();
-        }
-    }
-
-    private void ClearKeyEditor()
-    {
-        clearingKey = true;
-        ApiKeyEditor.Password = string.Empty;
-        clearingKey = false;
+        Unloaded += (_, _) => ClearKeyEditors(this);
     }
 
     private void ApiKeyEditor_PasswordChanged(object sender, RoutedEventArgs e)
     {
-        if (!clearingKey && providers is not null)
+        if (sender is Wpf.Ui.Controls.PasswordBox editor && editor.DataContext is ServiceModelViewModel entry)
         {
-            providers.QueueApiKey(ApiKeyEditor.Password);
+            providers.QueueApiKey(entry.Id, editor.Password);
         }
     }
 
-    private async void RemoveKey_Click(object sender, RoutedEventArgs e)
+    // Secrets are never read back into the UI, so leaving the page drops anything still typed.
+    private static void ClearKeyEditors(DependencyObject element)
     {
-        await providers.RemoveKeyCommand.ExecuteAsync(null);
-        ClearKeyEditor();
+        if (element is Wpf.Ui.Controls.PasswordBox editor)
+        {
+            editor.Password = string.Empty;
+        }
+
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++)
+        {
+            ClearKeyEditors(VisualTreeHelper.GetChild(element, index));
+        }
     }
 
     private async void TestAudioStt_Click(object sender, RoutedEventArgs e)
@@ -66,5 +54,4 @@ public partial class AiSettingsPage : Page
             await providers.TestAudioSttCommand.ExecuteAsync(dialog.FileName);
         }
     }
-
 }

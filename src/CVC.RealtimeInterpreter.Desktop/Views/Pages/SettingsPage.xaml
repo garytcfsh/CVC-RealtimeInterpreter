@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    xmlns:controls="clr-namespace:CVC.RealtimeInterpreter.Desktop.Views.Controls"
     Background="Transparent"
     Foreground="{DynamicResource WindowTextBrush}">
     <ScrollViewer
@@ -11,11 +12,11 @@
         Style="{StaticResource UiScrollViewer}">
         <StackPanel
             Margin="0,0,8,16">
-            <ui:TextBlock
-                Text="{Binding SaveNotice}"
-                TextWrapping="Wrap"
-                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                Margin="0,0,0,20" />
+            <controls:CollapsibleNotice
+                Message="{Binding SaveNotice}"
+                CollapseText="{Binding NoticeCollapseLabel}"
+                ExpandText="{Binding NoticeExpandLabel}"
+                Margin="0,0,0,16" />
             <ui:CardControl
                 Header="{Binding ThemeLabel}"
                 Icon="{ui:SymbolIcon Color24}"

@@ -20,6 +20,18 @@ public partial class MainViewModel
     private double inputLevel;
 
     [ObservableProperty]
+    private double outputLevel;
+
+    private AudioSignalLevel outputSignalLevel = AudioSignalLevel.Empty;
+
+    public string OutputLevelLabel => UseChinese ? "輸出音量" : "Output level";
+    public string OutputSignalStatus => outputSignalLevel.IsReceivingAudio
+        ? !outputSignalLevel.IsFormatSupported
+            ? UseChinese ? "播放中 · 無法顯示音量" : "Playing · level unavailable"
+            : UseChinese ? "正在播放 AI 語音" : "Playing AI speech"
+        : UseChinese ? "未播放音訊" : "Not playing";
+
+    [ObservableProperty]
     private IReadOnlyList<AudioInputDevice> inputDevices = [];
 
     [ObservableProperty]
@@ -39,11 +51,11 @@ public partial class MainViewModel
         _ => UseChinese ? "未擷取音訊" : "Not capturing"
     };
     public string InputHelp => UseChinese
-        ? "選擇混音器所連接的 Windows 錄音裝置。切換輸入會停止擷取；準備好後請按開始。Chrome 音訊擷取尚未實作。"
-        : "Select the Windows recording device connected to the mixer. Changing input stops capture; press Start when ready. Chrome capture is not implemented yet.";
+        ? "選擇麥克風、混音器或 App 音訊。先讓 App 播放聲音，再按重新整理；App 選項以程序（PID）區分，擷取該程序及其子程序。App 重開後請重新選擇。切換輸入會停止擷取，準備好後請按開始。"
+        : "Choose a microphone, mixer, or app audio. Play audio in the app, then Refresh. App entries capture the selected process (PID) and its children. Reselect after restarting the app. Changing input stops capture; press Start when ready.";
     public bool CanChangeInput => !closing && !changingInput &&
         audioSnapshot.State is not (AudioInputState.Starting or AudioInputState.Stopping);
-    public bool CanStartAudio => audioInput is not null && CanChangeInput &&
+    public bool CanStartAudio => audioInput is not null && CanChangeInput && SttEnabled &&
         !liveSnapshot.IsActive &&
         audioSnapshot.State is AudioInputState.Ready or AudioInputState.Error &&
         audioSnapshot.Devices.Any(device => device.Id == audioSnapshot.SelectedDeviceId);
@@ -60,8 +72,8 @@ public partial class MainViewModel
             return audioSnapshot.Failure switch
             {
                 AudioInputFailure.AccessDenied => UseChinese
-                    ? "無法存取麥克風。請在 Windows 隱私權設定允許桌面應用程式使用麥克風，然後按開始重試。"
-                    : "Microphone access denied. Allow desktop microphone access in Windows privacy settings, then press Start to retry.",
+                    ? "無法存取音訊輸入。若使用麥克風，請在 Windows 隱私權設定允許桌面應用程式使用麥克風，再按開始重試。"
+                    : "Audio input access denied. For microphone input, allow desktop microphone access in Windows privacy settings, then press Start to retry.",
                 AudioInputFailure.EnumerationFailed => UseChinese
                     ? "無法列出音訊裝置。請按重新整理重試。"
                     : "Could not list audio devices. Press Refresh to retry.",
@@ -90,6 +102,7 @@ public partial class MainViewModel
     {
         audioInput = controller;
         signalTimer.Tick += SignalTimer_Tick;
+        signalTimer.Start();
         audioSnapshot = controller?.Snapshot ?? new([], settings.AudioInputDeviceId, AudioInputState.NoSelection);
         if (controller is not null)
         {
@@ -145,6 +158,7 @@ public partial class MainViewModel
         }
 
         NotifyAudioState();
+        _ = RefreshInputIconAsync();
     }
 
     private void RefreshAudioLabels()
@@ -152,6 +166,7 @@ public partial class MainViewModel
         foreach (string property in new[]
         {
             nameof(InputLabel), nameof(RefreshInputsLabel), nameof(InputHelp), nameof(InputLevelLabel),
+            nameof(OutputLevelLabel), nameof(OutputSignalStatus),
             nameof(OutputLabel), nameof(RefreshOutputsLabel), nameof(OutputHelp), nameof(AudioOutputStatus)
         })
         {
@@ -165,18 +180,25 @@ public partial class MainViewModel
 
     private void NotifyAudioState()
     {
-        if (!closing && audioSnapshot.State == AudioInputState.Capturing)
-        {
-            signalTimer.Start();
-        }
-        else
+        if (closing)
         {
             signalTimer.Stop();
+            outputSignalLevel = AudioSignalLevel.Empty;
+            OutputLevel = 0;
+            OnPropertyChanged(nameof(OutputSignalStatus));
+        }
+
+        if (audioSnapshot.State != AudioInputState.Capturing)
+        {
             signalLevel = AudioSignalLevel.Empty;
             InputLevel = 0;
         }
 
         OnPropertyChanged(nameof(InputSignalStatus));
+        OnPropertyChanged(nameof(InputSourceDetails));
+        OnPropertyChanged(nameof(OutputDestinationDetails));
+        OnPropertyChanged(nameof(IsApplicationInput));
+        OnPropertyChanged(nameof(HasAudioInputWarning));
         OnPropertyChanged(nameof(AudioStatus));
         OnPropertyChanged(nameof(EmptyNotice));
         OnPropertyChanged(nameof(CanChangeInput));
@@ -188,12 +210,19 @@ public partial class MainViewModel
 
     private void SignalTimer_Tick(object? sender, EventArgs e)
     {
+        outputSignalLevel = (audioOutputDeviceProvider as IAudioOutputLevelSource)?.ReadSignalLevel() ?? AudioSignalLevel.Empty;
+        OutputLevel = outputSignalLevel.Peak > 0
+            ? Math.Clamp((20 * Math.Log10(outputSignalLevel.Peak) + 60) / 60 * 100, 0, 100)
+            : 0;
+        OnPropertyChanged(nameof(OutputSignalStatus));
+        OnPropertyChanged(nameof(OutputDestinationDetails));
         signalLevel = audioInput?.ReadSignalLevel() ?? AudioSignalLevel.Empty;
         // A logarithmic display keeps quiet signals visible; zero remains completely empty.
         InputLevel = signalLevel.Peak > 0
             ? Math.Clamp((20 * Math.Log10(signalLevel.Peak) + 60) / 60 * 100, 0, 100)
             : 0;
         OnPropertyChanged(nameof(InputSignalStatus));
+        OnPropertyChanged(nameof(InputSourceDetails));
     }
 
     partial void OnSelectedInputDeviceChanged(AudioInputDevice? value)

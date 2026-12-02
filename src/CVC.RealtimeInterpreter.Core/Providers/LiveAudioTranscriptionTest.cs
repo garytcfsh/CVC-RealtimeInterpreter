@@ -9,7 +9,12 @@ public sealed class LiveAudioTranscriptionTest(ILiveAiServiceFactory services)
     public async Task<string> TranscribeAsync(ProviderConfiguration configuration, Stream pcmAudio,
         CancellationToken cancellationToken = default)
     {
-        PreparedLiveAiServices prepared = await services.PrepareAsync(configuration, cancellationToken)
+        // A speech-only diagnostic must not require credentials/configuration for other services.
+        ProviderConfiguration sttOnly = new()
+        {
+            Stt = configuration.Stt
+        };
+        PreparedLiveAiServices prepared = await services.PrepareAsync(sttOnly, cancellationToken)
             .ConfigureAwait(false);
         await using ILiveTranscriptionConnection connection = prepared.CreateTranscription();
         await connection.ConnectAsync(cancellationToken).ConfigureAwait(false);

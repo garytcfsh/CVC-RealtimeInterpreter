@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace CVC.RealtimeInterpreter.Core.Configuration;
@@ -27,8 +28,14 @@ public sealed class JsonSettingsStore(string filePath) : ISettingsStore
             }
 
             await using FileStream stream = File.OpenRead(filePath);
-            AppSettings settings = await JsonSerializer.DeserializeAsync<AppSettings>(
-                stream, JsonOptions, cancellationToken).ConfigureAwait(false)
+            JsonObject root = await JsonSerializer.DeserializeAsync<JsonObject>(stream, JsonOptions, cancellationToken)
+                .ConfigureAwait(false) ?? throw new InvalidDataException("Settings file is empty.");
+            if ((root["SchemaVersion"]?.GetValue<int>() ?? 1) == 1)
+            {
+                LegacySettingsMigration.UpgradeToSchema2(root);
+            }
+
+            AppSettings settings = root.Deserialize<AppSettings>(JsonOptions)
                 ?? throw new InvalidDataException("Settings file is empty.");
 
             settings.Validate();

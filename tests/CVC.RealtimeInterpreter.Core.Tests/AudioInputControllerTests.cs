@@ -6,6 +6,36 @@ namespace CVC.RealtimeInterpreter.Core.Tests;
 public sealed class AudioInputControllerTests
 {
     [Fact]
+    public async Task Restarted_application_requires_reselection_even_when_process_id_is_reused()
+    {
+        string original = new ApplicationAudioInputId(1234, 100).ToString();
+        string restarted = new ApplicationAudioInputId(1234, 200).ToString();
+        FakeBackend backend = new();
+        backend.Devices.Clear();
+        backend.Devices.Add(new(original, "App"));
+        await using AudioInputController controller = new(backend, original);
+        await controller.RefreshAsync();
+        await controller.StartAsync();
+        FakeSource previous = backend.Sources.Single();
+
+        backend.Devices.Clear();
+        backend.Devices.Add(new(restarted, "App"));
+        await controller.RefreshAsync();
+        await controller.StartAsync();
+
+        Assert.True(previous.Disposed);
+        Assert.Equal(original, controller.Snapshot.SelectedDeviceId);
+        Assert.Equal(AudioInputState.Unavailable, controller.Snapshot.State);
+        Assert.Single(backend.Opened);
+
+        await controller.SelectDeviceAsync(restarted);
+        Assert.Equal(AudioInputState.Ready, controller.Snapshot.State);
+        Assert.Single(backend.Opened);
+        await controller.StartAsync();
+        Assert.Equal(restarted, backend.Opened.Last());
+    }
+
+    [Fact]
     public async Task Does_not_select_or_open_the_default_device()
     {
         FakeBackend backend = new();

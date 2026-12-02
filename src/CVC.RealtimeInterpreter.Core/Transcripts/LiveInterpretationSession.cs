@@ -47,6 +47,7 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
     private bool stopping;
     private bool retainHistory;
     private bool translationPaused;
+    private bool translationEnabled;
     private LiveAiFailure? captureFailure;
     private bool disposed;
     private Task? disposal;
@@ -114,8 +115,10 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                 lifetime?.Dispose();
                 lifetime = new();
                 translationQueue = Channel.CreateBounded<Guid>(64);
+                translationEnabled = prepared.Translation is not null;
                 Publish(new(LiveSessionState.Connecting));
-                translations = TranslateAsync(prepared.Translation, translationQueue, lifetime.Token);
+                translations = prepared.Translation is null
+                    ? null : TranslateAsync(prepared.Translation, translationQueue, lifetime.Token);
                 run = RunAsync(prepared, lifetime.Token);
             }
         }
@@ -392,6 +395,19 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
         {
             if (string.IsNullOrWhiteSpace(update.Text))
             {
+                if (update.IsFinal)
+                {
+                    lock (sync)
+                    {
+                        if (segments.TryGetValue(update.SegmentId, out TranscriptSegment? empty) && !empty.IsFinal)
+                        {
+                            segments.Remove(update.SegmentId);
+                            pending.Remove(update.SegmentId);
+                            SegmentRemoved?.Invoke(update.SegmentId);
+                        }
+                    }
+                }
+
                 continue;
             }
 
@@ -419,7 +435,7 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
 
                 long segmentSequence = previous?.Sequence ?? (update.SourceOrder is long sourceOrder ? sequenceBase + sourceOrder : sequence);
                 SetSegment(new(update.SegmentId, segmentSequence, update.Revision,
-                    update.IsFinal ? text : text.TrimEnd('…') + "…", previous?.English ?? "…", update.IsFinal,
+                    update.IsFinal ? text : text.TrimEnd('…') + "…", previous?.English ?? (translationEnabled ? "…" : string.Empty), update.IsFinal,
                     previous?.IsCurrent ?? segmentSequence == sequence));
                 TranscriptionUpdate normalized = update with
                 {
@@ -441,6 +457,11 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
 
     private void QueueTranslation(TranscriptionUpdate update)
     {
+        if (!translationEnabled)
+        {
+            return;
+        }
+
         if (translationPaused)
         {
             MarkUnavailable(update.SegmentId);

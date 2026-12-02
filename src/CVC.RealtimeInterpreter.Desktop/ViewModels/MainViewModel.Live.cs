@@ -24,7 +24,9 @@ public partial class MainViewModel
             string state = liveSnapshot.State switch
             {
                 LiveSessionState.Connecting => UseChinese ? "正在連接 AI…" : "Connecting to AI…",
-                LiveSessionState.Running => UseChinese ? "即時語音辨識與翻譯中" : "Live speech recognition and translation",
+                LiveSessionState.Running => TranslationEnabled
+                    ? (UseChinese ? "即時語音辨識與翻譯中" : "Live speech recognition and translation")
+                    : (UseChinese ? "即時語音辨識中（翻譯未啟用）" : "Live speech recognition (translation not enabled)"),
                 LiveSessionState.Reconnecting => UseChinese ? "連線中斷，正在自動重連。中斷期間的音訊會略過。" : "Reconnecting automatically. Audio during the outage is skipped.",
                 LiveSessionState.Finishing => UseChinese ? "已停止擷取，正在完成文字（最多 5 秒）…" : "Capture stopped; finishing text (up to 5 seconds)…",
                 LiveSessionState.Error => UseChinese ? "AI 處理已停止。" : "AI processing stopped.",
@@ -40,9 +42,9 @@ public partial class MainViewModel
                 ? (UseChinese ? "翻譯" : "Translation") : (UseChinese ? "語音辨識" : "Speech recognition");
             string explanation = failure switch
             {
-                LiveAiFailure.MissingSelection => UseChinese ? "請在設定 → AI 選擇供應商及模型。" : "Choose a provider and model in Settings → AI.",
+                LiveAiFailure.MissingSelection => UseChinese ? "請在設定 → AI 選擇模型並填寫服務網址。" : "Select a model and endpoint in Settings → AI.",
                 LiveAiFailure.MissingKey => UseChinese ? "請在設定 → AI 儲存此供應商的 API 金鑰，再按重試。" : "Save this provider's API key in Settings → AI, then Retry.",
-                LiveAiFailure.UnsupportedProvider => UseChinese ? "此服務尚未支援。語音辨識請選 OpenAI gpt-live-transcribe；翻譯請選 OpenAI 或相容服務。" : "Adapter unavailable. Use OpenAI gpt-live-transcribe for speech recognition and OpenAI or compatible translation.",
+                LiveAiFailure.UnsupportedProvider => UseChinese ? "此服務尚未支援。語音辨識請選 OpenAI gpt-live-transcribe 或 Groq Whisper；翻譯請選 OpenAI 或相容服務。" : "Adapter unavailable. Use OpenAI gpt-live-transcribe or Groq Whisper for speech recognition and OpenAI or compatible translation.",
                 LiveAiFailure.Authentication => UseChinese ? "金鑰或權限無效。請更新金鑰並按重試。" : "Key or access rejected. Update the key and Retry.",
                 LiveAiFailure.QuotaExceeded => UseChinese ? "額度不足。請確認帳戶付款或額度，再按重試。" : "Quota exhausted. Check billing/credit, then Retry.",
                 LiveAiFailure.RateLimited => UseChinese ? "服務要求降低請求頻率。請稍候再重試。" : "Service rate limit reached. Wait before retrying.",

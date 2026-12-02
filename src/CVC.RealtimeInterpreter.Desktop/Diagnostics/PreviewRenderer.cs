@@ -16,6 +16,7 @@ using CVC.RealtimeInterpreter.Core.Transcripts;
 using CVC.RealtimeInterpreter.Core.Platforms.Windows;
 using CVC.RealtimeInterpreter.Desktop.ViewModels;
 using CVC.RealtimeInterpreter.Desktop.Views;
+using CVC.RealtimeInterpreter.Desktop.Views.Controls;
 using Wpf.Ui.Controls;
 
 namespace CVC.RealtimeInterpreter.Desktop.Diagnostics;
@@ -23,10 +24,27 @@ namespace CVC.RealtimeInterpreter.Desktop.Diagnostics;
 /// <summary>Renders the real views with sample data, without desktop automation or user-settings access.</summary>
 internal static class PreviewRenderer
 {
+    private enum HomeServicePreview
+    {
+        NotEnabled,
+        MissingStt,
+        MissingTranslation
+    }
+
     public static async Task ExportAsync(string directory)
     {
         directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
+        using (System.Diagnostics.Process process = System.Diagnostics.Process.GetCurrentProcess())
+        {
+            ApplicationAudioInputId app = new(process.Id, process.StartTime.ToUniversalTime().Ticks);
+            ImageSource? icon = await Task.Run(() => Services.ApplicationAudioIconLoader.Load(app));
+            ImageSource? staleIcon = await Task.Run(() => Services.ApplicationAudioIconLoader.Load(app with { StartTimeTicks = 1 }));
+            if (icon is null || !icon.IsFrozen || staleIcon is not null)
+            {
+                throw new InvalidOperationException("App icons must load safely across threads and reject stale process identities.");
+            }
+        }
         TraditionalChineseNormalizer normalizer = new();
         foreach (var (source, expected) in new[]
         {
@@ -78,6 +96,22 @@ internal static class PreviewRenderer
             }
             await RenderAsync(directory, theme, new Size(900, 620), 0,
                 InterfaceLanguage.TraditionalChinese, 24, audioState: "live");
+
+            foreach (HomeServicePreview serviceState in Enum.GetValues<HomeServicePreview>())
+            {
+                foreach (InterfaceLanguage language in new[] { InterfaceLanguage.English, InterfaceLanguage.TraditionalChinese })
+                {
+                    foreach (Size size in new[] { new Size(900, 620), new Size(1280, 850) })
+                    {
+                        await RenderAsync(directory, theme, size, 0, language, 24, serviceState: serviceState);
+                    }
+                }
+            }
+
+            await RenderAsync(directory, theme, new Size(900, 620), 2,
+                InterfaceLanguage.English, 24, groqStt: true);
+            await RenderAsync(directory, theme, new Size(1280, 850), 2,
+                InterfaceLanguage.TraditionalChinese, 24, groqStt: true);
         }
     }
 
@@ -91,7 +125,9 @@ internal static class PreviewRenderer
         bool collapsePane = false,
         string? audioState = null,
         bool providerTab = false,
-        bool providerModels = false)
+        bool providerModels = false,
+        HomeServicePreview? serviceState = null,
+        bool groqStt = false)
     {
         AppSettings settings = new()
         {
@@ -102,17 +138,50 @@ internal static class PreviewRenderer
             AudioOutputDeviceId = "preview-speaker",
             Providers = ProviderCatalog.CreateDefaults()
         };
-        // Preview assignments are synthetic examples; real application defaults remain unassigned.
-        Guid previewProvider = settings.Providers.Profiles[0].Id;
+        // Preview selections are synthetic examples; real application defaults remain empty.
+        ServiceModel previewStt = new(Guid.NewGuid(), "OpenAI", ProviderConnectionType.OpenAi,
+            ProviderCatalog.DefaultEndpoint(ProviderConnectionType.OpenAi), "gpt-live-transcribe");
+        if (groqStt)
+        {
+            previewStt = new(Guid.NewGuid(), "Groq", ProviderConnectionType.Groq,
+                ProviderCatalog.DefaultEndpoint(ProviderConnectionType.Groq), "whisper-large-v3-turbo");
+        }
+        ServiceModel previewTranslation = new(Guid.NewGuid(), "OpenAI", ProviderConnectionType.OpenAi,
+            ProviderCatalog.DefaultEndpoint(ProviderConnectionType.OpenAi), "gpt-4.1",
+            "Translate church speech into natural American English. Keep names and Bible references.");
+        ServiceModel previewSpeech = new(Guid.NewGuid(), "OpenAI", ProviderConnectionType.OpenAi,
+            ProviderCatalog.DefaultEndpoint(ProviderConnectionType.OpenAi), "gpt-4o-mini-tts");
         settings = settings with
         {
-            Providers = settings.Providers with
+            Providers = new ProviderConfiguration
             {
-                Stt = new(previewProvider, "gpt-live-transcribe"),
-                Translation = new(previewProvider, "gpt-4.1"),
-                SpeechGeneration = new(previewProvider, "gpt-4o-mini-tts")
+                Stt = new() { Models = [previewStt], ActiveId = previewStt.Id },
+                Translation = new() { Models = [previewTranslation], ActiveId = previewTranslation.Id },
+                SpeechGeneration = new() { Models = [previewSpeech], ActiveId = previewSpeech.Id }
             }
         };
+        if (serviceState is not null)
+        {
+            settings = settings with
+            {
+                Providers = settings.Providers! with
+                {
+                    Stt = settings.Providers.Stt with
+                    {
+                        ActiveId = serviceState == HomeServicePreview.MissingTranslation ? previewStt.Id : null
+                    },
+                    Translation = settings.Providers.Translation with
+                    {
+                        ActiveId = serviceState == HomeServicePreview.MissingStt ? previewTranslation.Id : null
+                    },
+                    SpeechGeneration = settings.Providers.SpeechGeneration with
+                    {
+                        ActiveId = serviceState == HomeServicePreview.MissingTranslation ? previewSpeech.Id : null
+                    }
+                }
+            };
+        }
+
         PreviewSettingsStore store = new(settings);
         PreviewAudioBackend backend = new();
         PreviewAudioOutputDeviceProvider outputDevices = new();
@@ -131,7 +200,10 @@ internal static class PreviewRenderer
             new PreviewStorageLocations(), null, audioInput, credentials, liveSession,
             audioOutputDeviceProvider: outputDevices);
         await viewModel.LoadAudioOutputDevicesAsync();
-        viewModel.LoadPreviewCommand.Execute(null);
+        if (serviceState is null)
+        {
+            viewModel.LoadPreviewCommand.Execute(null);
+        }
         if (audioState is not null)
         {
             if (audioState == "silence")
@@ -187,7 +259,7 @@ internal static class PreviewRenderer
 
         if (!window.NavigateTo(page == 0 ? typeof(SettingsPage) : typeof(HomePage)) ||
             !window.NavigateTo(requestedPage) ||
-            viewModel.Segments.Count != (live ? audioState == "live-missing-key" ? 3 : audioState == "live-reconnecting" ? 1 : 2 : audioState is null ? 3 : 0) || viewModel.IsSettingsPage != (page != 0) ||
+            viewModel.Segments.Count != (serviceState is not null ? 0 : live ? audioState == "live-missing-key" ? 3 : audioState == "live-reconnecting" ? 1 : 2 : audioState is null ? 3 : 0) || viewModel.IsSettingsPage != (page != 0) ||
             viewModel.IsAiSettingsPage != (page == 2))
         {
             throw new InvalidOperationException("Navigation did not preserve page/session state.");
@@ -220,6 +292,34 @@ internal static class PreviewRenderer
         content.UpdateLayout();
 
         NavigationView navigation = (NavigationView)window.FindName("RootNavigation");
+
+        if (page == 0)
+        {
+            HomePage home = (HomePage)pageProvider.GetPage(typeof(HomePage))!;
+            FrameworkElement start = (FrameworkElement)home.FindName("StartSessionButton");
+            FrameworkElement input = (FrameworkElement)home.FindName("InputLevelMeter");
+            FrameworkElement output = (FrameworkElement)home.FindName("OutputLevelMeter");
+            Rect startBounds = start.TransformToAncestor(home).TransformBounds(new Rect(start.RenderSize));
+            Rect inputBounds = input.TransformToAncestor(home).TransformBounds(new Rect(input.RenderSize));
+            Rect outputBounds = output.TransformToAncestor(home).TransformBounds(new Rect(output.RenderSize));
+            if (input.ActualWidth < 40 || output.ActualWidth != input.ActualWidth ||
+                inputBounds.Left <= startBounds.Right || outputBounds.Top <= inputBounds.Bottom ||
+                inputBounds.Top < startBounds.Top - 4 || outputBounds.Bottom > startBounds.Bottom + 4)
+            {
+                throw new InvalidOperationException("Input and output meters must stack beside the session controls within one toolbar row.");
+            }
+
+            VerifyWithinHome(input, home, content);
+            VerifyWithinHome(output, home, content);
+            Wpf.Ui.Controls.SymbolIcon sourceIcon = (Wpf.Ui.Controls.SymbolIcon)home.FindName("InputSourceIcon");
+            if (sourceIcon.ActualWidth > 16 || sourceIcon.ActualHeight > 16 ||
+                !viewModel.InputSourceDetails.Contains(viewModel.SelectedInputDevice?.Name ?? string.Empty, StringComparison.Ordinal) ||
+                !Equals(((FrameworkElement)input).ToolTip, viewModel.InputSourceDetails) ||
+                !Equals(((FrameworkElement)output).ToolTip, viewModel.OutputDestinationDetails))
+            {
+                throw new InvalidOperationException("Compact audio source icons must retain device details in their tooltips.");
+            }
+        }
 
         if (live && audioState == "live")
         {
@@ -282,19 +382,23 @@ internal static class PreviewRenderer
         if (providerTab)
         {
             AiSettingsPage aiPage = (AiSettingsPage)pageProvider.GetPage(typeof(AiSettingsPage))!;
-            ((TabView)aiPage.FindName("AiTabs")).SelectedIndex = 1;
             await SettleLayoutAsync(content);
             if (providerModels)
             {
-                ((ComboBox)aiPage.FindName("ConfiguredModelSelector")).SelectedIndex = 0;
-                ScrollViewer editorScroller = (ScrollViewer)aiPage.FindName("ProviderEditorScroller");
+                ScrollViewer editorScroller = (ScrollViewer)aiPage.FindName("ServicesScroller");
                 editorScroller.ScrollToEnd();
                 await SettleLayoutAsync(content);
                 if (editorScroller.ScrollableHeight <= 0 || editorScroller.VerticalOffset <= 0)
                 {
-                    throw new InvalidOperationException("The provider editor must scroll within its tab so all model fields remain reachable.");
+                    throw new InvalidOperationException("The AI settings page must scroll so every service section remains reachable.");
                 }
             }
+        }
+
+        if (groqStt)
+        {
+            AiSettingsPage aiPage = (AiSettingsPage)pageProvider.GetPage(typeof(AiSettingsPage))!;
+            await VerifyGroqSettingsAsync(aiPage, viewModel, credentials);
         }
 
         TitleBar titleBar = (TitleBar)window.FindName("ApplicationTitleBar");
@@ -349,21 +453,191 @@ internal static class PreviewRenderer
         }
         if (providerTab)
         {
-            fileName = Path.GetFileNameWithoutExtension(fileName) + "-connections.png";
+            fileName = Path.GetFileNameWithoutExtension(fileName) + "-services.png";
         }
         if (providerModels)
         {
-            fileName = Path.GetFileNameWithoutExtension(fileName) + "-models.png";
+            fileName = Path.GetFileNameWithoutExtension(fileName) + "-scrolled.png";
+        }
+        if (serviceState is HomeServicePreview renderedState)
+        {
+            string suffix = renderedState switch
+            {
+                HomeServicePreview.NotEnabled => "services-not-enabled",
+                HomeServicePreview.MissingStt => "services-missing-stt",
+                _ => "services-missing-translation"
+            };
+            fileName = Path.GetFileNameWithoutExtension(fileName) + "-" + suffix + ".png";
+        }
+        if (groqStt)
+        {
+            fileName = Path.GetFileNameWithoutExtension(fileName) + "-groq-stt.png";
         }
         using (FileStream stream = File.Create(Path.Combine(directory, fileName)))
         {
             encoder.Save(stream);
         }
 
+        if (serviceState is HomeServicePreview scenario)
+        {
+            HomePage home = (HomePage)pageProvider.GetPage(typeof(HomePage))!;
+            VerifyHomeServiceState(home, content, viewModel, audioInput, scenario);
+        }
+
         presentationSource.RootVisual = null;
         window.Close();
         await Application.Current.Dispatcher.InvokeAsync(
             () => { }, DispatcherPriority.ApplicationIdle);
+    }
+
+    private static async Task VerifyGroqSettingsAsync(AiSettingsPage page, MainViewModel viewModel,
+        PreviewProviderCredentialStore credentials)
+    {
+        ProviderSettingsViewModel providers = viewModel.Providers;
+        ServiceSectionViewModel stt = providers.Sections[0];
+        ServiceModelViewModel entry = stt.Entries.Single();
+        stt.SelectedAddChoice = stt.AddChoices.Single(choice =>
+            choice.Type == ProviderConnectionType.Groq && choice.ModelId == "whisper-large-v3-turbo");
+        stt.AddModelCommand.Execute(null);
+        ServiceModelViewModel added = stt.Entries.Single(model => model.Id != entry.Id);
+        if (added.Endpoint != "https://api.groq.com/openai/v1" || added.ModelId != "whisper-large-v3-turbo")
+        {
+            throw new InvalidOperationException("Adding a Groq catalog model must prefill its endpoint and model ID.");
+        }
+
+        await added.DeleteCommand.ExecuteAsync(null);
+        InterfaceLanguage originalLanguage = viewModel.Language;
+        foreach (InterfaceLanguage language in new[] { InterfaceLanguage.English, InterfaceLanguage.TraditionalChinese })
+        {
+            viewModel.Language = language;
+            await SettleLayoutAsync(page);
+            if (entry.ConnectionType != ProviderConnectionType.Groq || entry.ConnectionLabelText != "Groq" ||
+                !entry.IsActive || entry.IsCustomModel || !entry.SupportsPrompt || !entry.HasProcessingNotice ||
+                entry.Endpoint != "https://api.groq.com/openai/v1" ||
+                !entry.ModelChoices.SequenceEqual(new[] { "whisper-large-v3-turbo", "whisper-large-v3" }) ||
+                !entry.ProcessingNotice.Contains("10", StringComparison.Ordinal) ||
+                !entry.ProcessingNotice.Contains("224", StringComparison.Ordinal) ||
+                entry.CanCopyToTranslation || entry.CanCopyToSpeech ||
+                providers.Sections.Skip(1).Any(section => section.AddChoices.Any(choice => choice.Type == ProviderConnectionType.Groq)))
+            {
+                throw new InvalidOperationException("Groq must expose two catalog STT models, its endpoint, prompt, and batch/billing guidance in both languages.");
+            }
+        }
+
+        viewModel.Language = originalLanguage;
+        await SettleLayoutAsync(page);
+        ComboBox models = FindVisuals<ComboBox>(page).Single(combo => ReferenceEquals(combo.ItemsSource, entry.ModelChoices));
+        models.SetCurrentValue(Selector.SelectedItemProperty, "whisper-large-v3");
+        if (entry.ModelId != "whisper-large-v3" || providers.State.Stt.Active?.ModelId != "whisper-large-v3")
+        {
+            throw new InvalidOperationException("The Groq catalog selector must update the selected STT entry.");
+        }
+
+        models.SetCurrentValue(Selector.SelectedItemProperty, "whisper-large-v3-turbo");
+        entry.Prompt = "主日禮拜、耶穌。";
+        if (providers.State.Resolve(ProviderCapability.Stt).Prompt != entry.Prompt)
+        {
+            throw new InvalidOperationException("The Groq prompt must belong to its selected STT entry.");
+        }
+
+        entry.Prompt = string.Empty;
+        Wpf.Ui.Controls.PasswordBox key = FindKeyEditor(page, entry.Id)
+            ?? throw new InvalidOperationException("The Groq model must have its own API key editor.");
+        key.Password = "synthetic-groq-key";
+        await providers.FlushCredentialsAsync();
+        if (!await credentials.HasKeyAsync(entry.Id))
+        {
+            throw new InvalidOperationException("Groq credentials must save under the model entry ID.");
+        }
+
+        key.Password = string.Empty;
+        await entry.RemoveKeyCommand.ExecuteAsync(null);
+        Wpf.Ui.Controls.TextBlock notice = FindVisuals<Wpf.Ui.Controls.TextBlock>(page)
+            .Single(block => block.Text == entry.ProcessingNotice);
+        notice.BringIntoView();
+        await SettleLayoutAsync(page);
+        Console.WriteLine("PASS: Groq STT catalog selection, endpoint, prompts, localization, independent credentials, and chunk/billing guidance.");
+    }
+
+    private static void VerifyHomeServiceState(HomePage home, FrameworkElement content, MainViewModel viewModel,
+        AudioInputController audioInput, HomeServicePreview scenario)
+    {
+        bool chinese = viewModel.UseChinese;
+        string off = chinese ? "未啟用" : "Not enabled";
+        string[] expected = scenario switch
+        {
+            HomeServicePreview.NotEnabled => [off, off, off],
+            HomeServicePreview.MissingStt => [off, chinese ? "缺少 STT" : "Missing STT", off],
+            _ => ["gpt-live-transcribe", off, chinese ? "缺少翻譯" : "Missing translation"]
+        };
+        bool canStart = scenario == HomeServicePreview.MissingTranslation;
+        Wpf.Ui.Controls.Button start = (Wpf.Ui.Controls.Button)home.FindName("StartSessionButton");
+
+        Wpf.Ui.Controls.TextBlock empty = (Wpf.Ui.Controls.TextBlock)home.FindName("EmptyTranscriptNotice");
+
+        if (viewModel.CanStartAudio != canStart || viewModel.StartAudioCommand.CanExecute(null) != canStart ||
+            start.IsEnabled != canStart || !Equals(start.Content, viewModel.StartLabel) ||
+            viewModel.SttEnabled != canStart || viewModel.TranslationEnabled || viewModel.IsSpeechMode ||
+            viewModel.CanStopAudio || audioInput.Snapshot.State != AudioInputState.Ready ||
+            viewModel.Segments.Count != 0 || viewModel.ServiceStatuses.Count != 3)
+        {
+            throw new InvalidOperationException($"Home service controls do not reflect {scenario} ({viewModel.Language}).");
+        }
+
+        for (int index = 0; index < expected.Length; index++)
+        {
+            ServiceStatusCard card = viewModel.ServiceStatuses[index];
+            if (card.Text != expected[index] || card.IsEnabled != (index == 0 && canStart))
+            {
+                throw new InvalidOperationException($"Incorrect {scenario} service message at index {index}: {card.Text}.");
+            }
+
+
+        }
+
+        if (empty.Text != viewModel.EmptyNotice || string.IsNullOrWhiteSpace(empty.Text) ||
+            (!canStart && !empty.Text.Contains(chinese ? "設定 → AI" : "Settings → AI", StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException("A disabled STT service must show setup guidance in the empty transcript area.");
+        }
+
+        VerifyWithinHome(start, home, content);
+        VerifyWithinHome(empty, home, content);
+        Console.WriteLine($"PASS: Home {scenario} ({viewModel.Language}, {content.ActualWidth:0}x{content.ActualHeight:0}) verifies service availability, rendered setup guidance, and the correct Start state.");
+    }
+
+    private static void VerifyWithinHome(FrameworkElement element, HomePage home, FrameworkElement content)
+    {
+        Rect bounds = element.TransformToAncestor(content).TransformBounds(new Rect(element.RenderSize));
+        Rect viewport = home.TransformToAncestor(content).TransformBounds(new Rect(home.RenderSize));
+        viewport.Intersect(new Rect(content.RenderSize));
+        viewport.Inflate(1, 1);
+        if (element.Visibility != Visibility.Visible || bounds.Width <= 0 || bounds.Height <= 0 || !viewport.Contains(bounds))
+        {
+            throw new InvalidOperationException($"Home element {element.Name} is hidden or clipped: {bounds}; viewport: {viewport}.");
+        }
+
+        if (element is System.Windows.Controls.TextBlock text)
+        {
+            System.Windows.Controls.TextBlock measured = new()
+            {
+                Text = text.Text,
+                TextWrapping = text.TextWrapping,
+                FontFamily = text.FontFamily,
+                FontSize = text.FontSize,
+                FontWeight = text.FontWeight,
+                FontStyle = text.FontStyle,
+                FontStretch = text.FontStretch,
+                LineHeight = text.LineHeight,
+                LineStackingStrategy = text.LineStackingStrategy,
+                Padding = text.Padding
+            };
+            measured.Measure(new Size(text.ActualWidth, double.PositiveInfinity));
+            if (text.ActualHeight + 1 < measured.DesiredSize.Height)
+            {
+                throw new InvalidOperationException($"Home message {text.Name} is vertically clipped: {text.ActualHeight:0.##} < {measured.DesiredSize.Height:0.##}.");
+            }
+        }
     }
 
     private static int CountCaptionButtons(DependencyObject element)
@@ -581,45 +855,58 @@ internal static class PreviewRenderer
         window.NavigateTo(typeof(AiSettingsPage));
         AiSettingsPage page = (AiSettingsPage)pages.GetPage(typeof(AiSettingsPage))!;
         ProviderSettingsViewModel providers = viewModel.Providers;
-        if (((TabView)page.FindName("AiTabs")).Style?.BasedOn is null)
-        {
-            throw new InvalidOperationException("AI tabs must use the WPF-UI base styles in both themes.");
-        }
         ProviderConfiguration initial = providers.State;
-        ServiceAssignmentViewModel stt = providers.Assignments[0];
-        stt.SelectedProvider = stt.Providers.Single(profile => profile.Name == "Azure Speech");
-        stt.SelectedModel = stt.Models.Single(model => model.Id == "standard-realtime");
+        ServiceSectionViewModel stt = providers.Sections[0];
+        ServiceSectionViewModel translation = providers.Sections[1];
+        ServiceSectionViewModel speech = providers.Sections[2];
+        await SettleLayoutAsync(page);
+        stt.SelectedAddChoice = stt.AddChoices.Single(choice =>
+            choice.Type == ProviderConnectionType.AzureSpeech && choice.ModelId == "standard-realtime");
+        stt.AddModelCommand.Execute(null);
+        ServiceModelViewModel azure = stt.Entries.Single(entry => entry.ConnectionType == ProviderConnectionType.AzureSpeech);
+        azure.IsActive = true;
         foreach (InterfaceLanguage language in Enum.GetValues<InterfaceLanguage>())
         {
             viewModel.Language = language;
             await SettleLayoutAsync(page);
-            if (stt.SelectedProvider?.Name != "Azure Speech" || stt.SelectedModel?.Id != "standard-realtime" ||
+            if (providers.State.Stt.ActiveId != azure.Id || !azure.IsActive || azure.SupportsPrompt ||
                 providers.State.Translation != initial.Translation || providers.State.SpeechGeneration != initial.SpeechGeneration)
             {
-                throw new InvalidOperationException("Provider assignments must remain independent and survive localization.");
+                throw new InvalidOperationException("Each service must keep its own models and selection through localization.");
             }
         }
 
-        ((TabView)page.FindName("AiTabs")).SelectedIndex = 1;
-        await SettleLayoutAsync(page);
-        providers.AddProviderCommand.Execute(null);
-        providers.ProfileName = "My custom provider";
-        providers.Endpoint = "https://custom.example/v1";
-        providers.NewModelId = "custom-live-stt";
-        providers.ModelStt = true;
-        providers.AddModelCommand.Execute(null);
-        Guid custom = providers.SelectedProfile!.Id;
-        stt.SelectedProvider = stt.Providers.Single(profile => profile.Id == custom);
-        stt.SelectedModel = stt.Models.Single();
-        int beforeDelete = providers.Profiles.Count;
-        await providers.DeleteProviderCommand.ExecuteAsync(null);
-        if (providers.Profiles.Count != beforeDelete || string.IsNullOrWhiteSpace(providers.Status))
+        ServiceModelViewModel translationEntry = translation.Entries.Single();
+        translationEntry.Prompt = "Preview prompt";
+        if (!translationEntry.SupportsPrompt || providers.State.Translation.Models[0].Prompt != "Preview prompt")
         {
-            throw new InvalidOperationException("Deleting an assigned provider must be rejected with corrective guidance.");
+            throw new InvalidOperationException("A prompt-capable model must store its prompt inside its own service section.");
         }
 
-        ComboBox selector = (ComboBox)page.FindName("ProviderSelector");
-        Wpf.Ui.Controls.PasswordBox keyEditor = (Wpf.Ui.Controls.PasswordBox)page.FindName("ApiKeyEditor");
+        translation.SelectedAddChoice = translation.AddChoices.Single(choice => choice.Type == ProviderConnectionType.OpenAiCompatible);
+        translation.AddModelCommand.Execute(null);
+        await SettleLayoutAsync(page);
+        ServiceModelViewModel customEntry = translation.Entries.Single(entry => entry.IsCustomModel);
+        customEntry.Endpoint = "https://custom.example/v1";
+        customEntry.ModelId = "custom-chat";
+        customEntry.IsActive = true;
+        Guid custom = customEntry.Id;
+        if (providers.State.Translation.ActiveId != custom || providers.State.Translation.Models.Length != 2 ||
+            !customEntry.SupportsPrompt)
+        {
+            throw new InvalidOperationException("Adding a custom OpenAI-compatible model must stay within its section and support prompts.");
+        }
+
+        TabView tabs = (TabView)page.FindName("AiTabs");
+        if (tabs.Style?.BasedOn is null || tabs.Items.Count != 3)
+        {
+            throw new InvalidOperationException("AI settings need three service tabs that use the WPF-UI base styles.");
+        }
+
+        tabs.SelectedIndex = 1;
+        await SettleLayoutAsync(page);
+        Wpf.Ui.Controls.PasswordBox keyEditor = FindKeyEditor(page, custom)
+            ?? throw new InvalidOperationException("Each model card must expose its own API key editor.");
         keyEditor.Password = "synthetic-custom-key";
         await providers.FlushCredentialsAsync();
         if (!await credentials.HasKeyAsync(custom))
@@ -627,16 +914,56 @@ internal static class PreviewRenderer
             throw new InvalidOperationException("The password editor did not save the API key.");
         }
 
-        selector.SetCurrentValue(Selector.SelectedItemProperty, providers.Profiles[0]);
+        await customEntry.CopyToSpeechCommand.ExecuteAsync(null);
         await SettleLayoutAsync(page);
-        if (keyEditor.Password.Length != 0)
+        ServiceModelViewModel copied = speech.Entries.Single(entry => entry.IsCustomModel);
+        if (copied.Id == custom || copied.ModelId != "custom-chat" || !await credentials.HasKeyAsync(copied.Id) ||
+            copied.Prompt.Length != 0)
         {
-            throw new InvalidOperationException("Changing providers must clear the secret editor without reading stored secrets.");
+            throw new InvalidOperationException("Copying must create an independent entry in the target service and copy its key.");
         }
 
-        Guid builtIn = providers.SelectedProfile!.Id;
+        customEntry.IsActive = false;
+        if (providers.State.Translation.ActiveId is not null || viewModel.TranslationEnabled || viewModel.IsSpeechMode ||
+            viewModel.ServiceStatuses[1].IsEnabled || viewModel.ServiceStatuses[2].IsEnabled ||
+            string.IsNullOrWhiteSpace(viewModel.ServiceStatuses[2].Text))
+        {
+            throw new InvalidOperationException("Leaving translation unselected must disable it and make speech report the missing translation.");
+        }
+
+        customEntry.IsActive = true;
+        azure.IsActive = false;
+        if (providers.State.Stt.ActiveId is not null || viewModel.SttEnabled || viewModel.CanStartAudio ||
+            viewModel.ServiceStatuses[0].IsEnabled || viewModel.ServiceStatuses[1].IsEnabled ||
+            string.IsNullOrWhiteSpace(viewModel.EmptyNotice))
+        {
+            throw new InvalidOperationException("Leaving STT unselected must disable it, block Start, and report it on Home.");
+        }
+
+        azure.IsActive = true;
+        if (!viewModel.SttEnabled || !viewModel.TranslationEnabled || !viewModel.IsSpeechMode)
+        {
+            throw new InvalidOperationException("Selecting the models again must enable all three services.");
+        }
+
+        foreach (CollapsibleNotice notice in FindVisuals<CollapsibleNotice>(page))
+        {
+            double expanded = notice.ActualHeight;
+            notice.IsExpanded = false;
+            await SettleLayoutAsync(page);
+            double collapsed = notice.ActualHeight;
+            notice.IsExpanded = true;
+            await SettleLayoutAsync(page);
+            if (expanded <= 0 || collapsed <= 0 || collapsed >= expanded || collapsed > 48)
+            {
+                throw new InvalidOperationException("The page message must collapse to a small icon and expand again.");
+            }
+        }
+
+        tabs.SelectedIndex = 0;
+        Guid builtIn = translationEntry.Id;
         credentials.FailWrites = true;
-        keyEditor.Password = "synthetic-built-in-key";
+        providers.QueueApiKey(builtIn, "synthetic-built-in-key");
         await providers.FlushCredentialsAsync();
         if (string.IsNullOrWhiteSpace(providers.Status) || await credentials.HasKeyAsync(builtIn))
         {
@@ -644,24 +971,59 @@ internal static class PreviewRenderer
         }
 
         credentials.FailWrites = false;
-        providers.QueueApiKey("synthetic-built-in-key");
+        providers.QueueApiKey(builtIn, "synthetic-built-in-key");
         await providers.FlushCredentialsAsync();
-        await providers.RemoveKeyCommand.ExecuteAsync(null);
-        selector.SetCurrentValue(Selector.SelectedItemProperty, providers.Profiles.Single(profile => profile.Id == custom));
-        await SettleLayoutAsync(page);
-        stt.ClearCommand.Execute(null);
-        await providers.DeleteProviderCommand.ExecuteAsync(null);
+        await translationEntry.RemoveKeyCommand.ExecuteAsync(null);
+        await customEntry.DeleteCommand.ExecuteAsync(null);
+        await copied.DeleteCommand.ExecuteAsync(null);
+        await azure.DeleteCommand.ExecuteAsync(null);
         await viewModel.FlushSettingsAsync();
-        if (providers.Profiles.Any(profile => profile.Id == custom) || await credentials.HasKeyAsync(custom) ||
+        if (providers.State.AllModels.Any(entry => entry.Id == custom || entry.Id == copied.Id) ||
+            await credentials.HasKeyAsync(custom) || await credentials.HasKeyAsync(copied.Id) ||
+            providers.State.Translation.ActiveId is not null || providers.State.Stt.Models.Length != 1 ||
             System.Text.Json.JsonSerializer.Serialize(store.LastSaved).Contains("synthetic-", StringComparison.Ordinal))
         {
-            throw new InvalidOperationException("Provider deletion must release its credential; settings must not contain API keys.");
+            throw new InvalidOperationException("Deleting a model must release its credential; settings must not contain API keys.");
         }
 
-        stt.SelectedProvider = stt.Providers.Single(profile => profile.Id == initial.Stt!.ProviderId);
-        stt.SelectedModel = stt.Models.Single(model => model.Id == initial.Stt!.ModelId);
-        ((TabView)page.FindName("AiTabs")).SelectedIndex = 0;
-        Console.WriteLine("PASS: independent provider/model assignments, localization, custom providers, protected deletion, credential editing/failures, and secret-free settings.");
+        translationEntry.IsActive = true;
+        stt.Entries.Single().IsActive = true;
+        Console.WriteLine("PASS: per-service model management, prompts, custom models, copying, localization, credential editing/failures, deletion, and secret-free settings.");
+    }
+
+    private static IEnumerable<T> FindVisuals<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T match)
+        {
+            yield return match;
+        }
+
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            foreach (T child in FindVisuals<T>(VisualTreeHelper.GetChild(root, index)))
+            {
+                yield return child;
+            }
+        }
+    }
+
+    private static Wpf.Ui.Controls.PasswordBox? FindKeyEditor(DependencyObject root, Guid id)
+    {
+        if (root is Wpf.Ui.Controls.PasswordBox { DataContext: ServiceModelViewModel entry } editor && entry.Id == id)
+        {
+            return editor;
+        }
+
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            Wpf.Ui.Controls.PasswordBox? found = FindKeyEditor(VisualTreeHelper.GetChild(root, index), id);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static async Task VerifyPaneToggleAsync(NavigationView navigation)

@@ -1,6 +1,6 @@
 # Product Discovery: CVC-RealtimeInterpreter
 
-Last updated: 2026-11-07. These are discovery notes; implementation authorization is recorded separately in the conversation. Latest confirmed choices supersede earlier alternatives. Continue discussion in English even when the user writes in Chinese.
+Last updated: 2026-12-01. These are discovery notes; implementation authorization is recorded separately in the conversation. Latest confirmed choices supersede earlier alternatives. Continue discussion in English even when the user writes in Chinese.
 
 ## Product Goal and Users
 
@@ -21,14 +21,16 @@ The final goal is Mandarin audio input and English audio output, with a bilingua
 - Capability tags reflect the connection type and its models rather than unrestricted provider-level labels. Validate provider/model compatibility when assigning services. Confidence remains optional.
 - Cloud processing is acceptable, subject to selecting privacy terms the church accepts. Internet at church is reliable.
 - Remember provider API keys securely on the computer; exclude them from configuration exports.
+- Legacy settings, model configuration, and API-key migration from earlier app versions are out of scope. The user explicitly chose to ignore old versions; migration work and backward-compatibility verification are not required for the service-based settings redesign.
+- Add **Groq API support for STT**, independently of translation and speech generation. The initial implementation offers `whisper-large-v3-turbo` and `whisper-large-v3` with a Groq key per model entry. It adapts file requests into growing partial/final phrase updates; chunk timing and the resulting request cost/rate limits are technical choices requiring real-speech validation, not new quality guarantees.
 - Expected usage: 10 sessions × 90 minutes, approximately **900 minutes/month**. The previous **TWD 600 monthly budget is withdrawn**; no replacement limit is set.
 
 ### Stages and Session Control
 
 - **Stage 1:** Display Mandarin transcription with corresponding English translation. The interpreter can read English or interpret from Mandarin.
 - **Stage 2:** Retain the display and send synthesized English into the existing interpretation audio system alongside the human microphone; listeners keep the same headsets.
-- Stage 1 remains available after Stage 2 arrives. Users explicitly choose the mode each session.
-- Manual **Start/Stop** controls. Stage 2 audio begins automatically when finalized translations are ready.
+- Stage 1 remains available after Stage 2 arrives. The per-session Stage selector was replaced by enabling services: leaving a service's model unselected in Settings → AI disables it.
+- Manual **Start/Stop** controls. With the mode switch removed, the services run according to which models are selected: STT only is display of Mandarin, plus translation adds English, plus TTS sends synthesized English audio when finalized translations are ready.
 - Cover announcements, prayers, Scripture readings, testimonies, and sermons. Speech is **predominantly Mandarin, with occasional English words within Mandarin speech**. Preserve those words in the source transcript; general multilingual services or full English sermons have not been requested.
 - Prioritize the main speaker during overlapping speech rather than attempt to transcribe every voice.
 
@@ -162,6 +164,7 @@ The user authorized live AI processing while preparing their own API key. Stage 
 - Sentence-pair alignment replaces the briefly discussed paragraph layout.
 - Predominantly Mandarin with occasional English words replaces the earlier Mandarin-only input description.
 - Independent service assignments, built-in providers, and user-added providers replace the earlier single-provider-for-all-functions restriction.
+- Settings → AI is now organized by service (STT, Translation, TTS). Each section manages its own models and selection, a model needed by several services is added once per service (with a Copy to shortcut), models come from the built-in catalog except for OpenAI-compatible connections, and the catalog decides whether a prompt can be configured. This replaces the separate connection/assignment tabs and user-declared capability tags.
 - Supported connection formats first, with plugins deferred, is now confirmed. Provider/model selection is separate from shared connection credentials.
 - Provider confidence and low-confidence marking are optional bonuses, replacing their earlier required status. This does not change the conservative Scripture-matching rule.
 - The API-based product boundary does not remove cloud privacy, cost, or reliability dependencies. The TWD 600 budget was withdrawn.

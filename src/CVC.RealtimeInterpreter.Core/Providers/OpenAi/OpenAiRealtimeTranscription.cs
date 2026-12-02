@@ -7,7 +7,7 @@ using CVC.RealtimeInterpreter.Core.Audio;
 namespace CVC.RealtimeInterpreter.Core.Providers.OpenAi;
 
 public sealed class OpenAiRealtimeTranscription(Uri endpoint, string key, string model,
-    IRealtimeTransport transport) : ILiveTranscriptionConnection
+    IRealtimeTransport transport, string? prompt = ProviderCatalog.DefaultTranscriptionPrompt) : ILiveTranscriptionConnection
 {
     private readonly Channel<TranscriptionUpdate> updates = Channel.CreateBounded<TranscriptionUpdate>(256);
     private readonly SpeechTurnDetector turns = new();
@@ -29,6 +29,17 @@ public sealed class OpenAiRealtimeTranscription(Uri endpoint, string key, string
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         await transport.ConnectAsync(endpoint, key, deadline.Token).ConfigureAwait(false);
         receiving = ReceiveLoopAsync();
+        Dictionary<string, object> transcription = new()
+        {
+            ["model"] = model,
+            ["languages"] = new[] { "zh-tw", "en" },
+            ["delay"] = "low"
+        };
+        if (!string.IsNullOrWhiteSpace(prompt))
+        {
+            transcription["prompt"] = prompt;
+        }
+
         await SendAsync(new
         {
             type = "session.update",
@@ -44,13 +55,7 @@ public sealed class OpenAiRealtimeTranscription(Uri endpoint, string key, string
                             type = "audio/pcm",
                             rate = 24000
                         },
-                        transcription = new
-                        {
-                            model,
-                            languages = new[] { "zh-tw", "en" },
-                            prompt = "Mandarin church worship: sermons, prayer, announcements and Bible readings, with occasional English words. Use Traditional Chinese for Chinese speech; preserve spoken English words.",
-                            delay = "low"
-                        },
+                        transcription,
                         turn_detection = (object?)null
                     }
                 }

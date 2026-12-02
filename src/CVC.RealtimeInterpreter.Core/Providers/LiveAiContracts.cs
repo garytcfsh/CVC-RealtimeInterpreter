@@ -36,7 +36,7 @@ public interface ILiveTranscriptionConnection : IAsyncDisposable
 
 public sealed record PreparedLiveAiServices(
     Func<ILiveTranscriptionConnection> CreateTranscription,
-    ITranslationService Translation);
+    ITranslationService? Translation);
 
 public interface ILiveAiServiceFactory
 {

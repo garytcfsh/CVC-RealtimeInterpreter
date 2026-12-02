@@ -40,7 +40,7 @@ internal static class DesktopComposition
 
         AudioInputController audioInput = new(new WindowsAudioInputBackend(), settings.AudioInputDeviceId);
         WindowsProviderCredentialStore credentials = new();
-        OpenAiLiveServiceFactory liveServices = new(credentials, ApiHttp);
+        LiveAiServiceFactory liveServices = new(credentials, ApiHttp);
         OpenAiSpeechSynthesisServiceFactory speechServices = new(credentials, ApiHttp);
         WindowsAudioPlaybackService audioPlayback = new();
         SpeechOutputTester speechOutput = new(speechServices, audioPlayback);
