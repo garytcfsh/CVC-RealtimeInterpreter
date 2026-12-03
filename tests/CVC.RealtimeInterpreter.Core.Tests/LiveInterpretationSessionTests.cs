@@ -10,6 +10,30 @@ namespace CVC.RealtimeInterpreter.Core.Tests;
 public sealed class LiveInterpretationSessionTests
 {
     [Fact]
+    public async Task Final_source_with_previous_partial_English_is_not_ready_for_speech_until_final_translation()
+    {
+        await using Fixture f = await Fixture.CreateAsync();
+        TaskCompletionSource<TranslationResult> final = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Factory.Translation.Handler = (source, token) => source.IsFinal
+            ? final.Task.WaitAsync(token)
+            : Task.FromResult(new TranslationResult(source.SegmentId, source.Revision, "Temporary English", null));
+        await f.StartAsync();
+        Guid id = Guid.NewGuid();
+        f.Connection.Emit(new(id, 1, "暫存中文", false, null));
+        await UntilAsync(() => f.Pairs.TryGetValue(id, out var pair) && pair.English == "Temporary English…");
+        Assert.False(f.Pairs[id].IsTranslationFinal);
+
+        f.Connection.Emit(new(id, 2, "完整中文。", true, null));
+        await UntilAsync(() => f.Pairs[id].IsFinal);
+        Assert.Equal("Temporary English…", f.Pairs[id].English);
+        Assert.False(f.Pairs[id].IsTranslationFinal);
+
+        final.SetResult(new(id, 2, "Final English.", null));
+        await UntilAsync(() => f.Pairs[id].English == "Final English.");
+        Assert.True(f.Pairs[id].IsTranslationFinal);
+    }
+
+    [Fact]
     public async Task Empty_final_transcription_retracts_its_partial_pair()
     {
         await using Fixture f = await Fixture.CreateAsync();
@@ -66,6 +90,7 @@ public sealed class LiveInterpretationSessionTests
         await UntilAsync(() => f.Pairs.TryGetValue(id, out var pair) && pair.IsFinal);
         Assert.Equal("歡迎 Jesus。", f.Pairs[id].Mandarin);
         Assert.Equal(string.Empty, f.Pairs[id].English);
+        Assert.False(f.Pairs[id].IsTranslationFinal);
         Assert.Empty(f.Factory.Translation.Requests);
         Assert.Null(f.Session.Snapshot.TranslationFailure);
         await f.Session.StopAsync();
@@ -130,6 +155,7 @@ public sealed class LiveInterpretationSessionTests
         await UntilAsync(() => f.Pairs.ContainsKey(second));
         Assert.Equal(LiveSessionState.Running, f.Session.Snapshot.State);
         Assert.Contains("unavailable", f.Pairs[first].English);
+        Assert.False(f.Pairs[first].IsTranslationFinal);
         Assert.Equal("中文保留", f.Pairs[first].Mandarin);
         Assert.Single(f.Factory.Translation.Requests);
         f.Factory.Translation.Handler = null;

@@ -166,7 +166,7 @@ public partial class MainViewModel
         RetryAiCommand.NotifyCanExecuteChanged();
     }
 
-    private static bool IsSpeechReady(TranscriptSegment segment) => segment.IsFinal &&
+    private static bool IsSpeechReady(TranscriptSegment segment) => segment.IsFinal && segment.IsTranslationFinal &&
         !string.IsNullOrWhiteSpace(segment.English) && segment.English != "…";
 
     private void QueueSpeech(TranscriptSegment segment)

@@ -15,6 +15,10 @@ internal sealed class PreviewLiveServices : ILiveAiServiceFactory, ITranslationS
     {
         get; set;
     }
+    public Func<TranscriptionUpdate, CancellationToken, Task<TranslationResult>>? TranslationHandler
+    {
+        get; set;
+    }
 
     public Task<PreparedLiveAiServices> PrepareAsync(ProviderConfiguration configuration, CancellationToken cancellationToken)
     {
@@ -28,6 +32,11 @@ internal sealed class PreviewLiveServices : ILiveAiServiceFactory, ITranslationS
 
     public Task<TranslationResult> TranslateAsync(TranscriptionUpdate source, CancellationToken cancellationToken = default)
     {
+        if (TranslationHandler is not null)
+        {
+            return TranslationHandler(source, cancellationToken);
+        }
+
         if (TranslationFailure is LiveAiFailure failure)
         {
             throw new LiveAiException(failure, ProviderCapability.Translation);

@@ -39,4 +39,5 @@ public sealed record TranscriptSegment(
     SpeechOutputFailure SpeechOutputFailure = SpeechOutputFailure.None,
     string SpeechStatusLabel = "",
     bool CanRetrySpeech = false,
-    SpeechTextProgress? SpeechProgress = null);
+    SpeechTextProgress? SpeechProgress = null,
+    bool IsTranslationFinal = false);

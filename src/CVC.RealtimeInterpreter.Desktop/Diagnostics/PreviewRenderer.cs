@@ -35,6 +35,7 @@ internal static class PreviewRenderer
     {
         directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
+        await SpeechProgressDiagnostics.VerifyAsync();
         using (System.Diagnostics.Process process = System.Diagnostics.Process.GetCurrentProcess())
         {
             ApplicationAudioInputId app = new(process.Id, process.StartTime.ToUniversalTime().Ticks);

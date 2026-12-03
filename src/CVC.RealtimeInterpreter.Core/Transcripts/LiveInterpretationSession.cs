@@ -523,7 +523,8 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                         translatedRevisions[id] = result.Revision;
                         SetSegment(segment with
                         {
-                            English = source.IsFinal ? result.Text : result.Text.TrimEnd('…') + "…"
+                            English = source.IsFinal ? result.Text : result.Text.TrimEnd('…') + "…",
+                            IsTranslationFinal = source.IsFinal
                         });
                         Publish(Snapshot with
                         {
@@ -592,7 +593,8 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
         {
             SetSegment(segment with
             {
-                English = "[Translation unavailable / 翻譯無法使用]"
+                English = "[Translation unavailable / 翻譯無法使用]",
+                IsTranslationFinal = false
             });
         }
     }
