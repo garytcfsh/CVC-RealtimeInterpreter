@@ -10,6 +10,9 @@
     Height="850"
     MinWidth="900"
     MinHeight="620"
+    UseLayoutRounding="True"
+    SnapsToDevicePixels="True"
+    TextOptions.TextFormattingMode="Display"
     ExtendsContentIntoTitleBar="True"
     WindowStartupLocation="CenterScreen"
     Background="{DynamicResource WindowSurfaceBrush}"
@@ -61,10 +64,68 @@
             <ui:NavigationView.Header>
                 <StackPanel
                     Margin="24,20,24,16">
-                    <ui:TextBlock
-                        Text="{Binding CurrentPageTitle}"
-                        FontTypography="Title"
-                        Foreground="{DynamicResource WindowTextBrush}" />
+                    <StackPanel
+                        Orientation="Horizontal">
+                        <ui:TextBlock
+                            x:Name="PageTitleText"
+                            Text="{Binding CurrentPageTitle}"
+                            FontTypography="Title"
+                            VerticalAlignment="Center"
+                            Foreground="{DynamicResource WindowTextBrush}" />
+                        <Border
+                            x:Name="PageInformationHint"
+                            Width="28"
+                            Height="28"
+                            CornerRadius="14"
+                            VerticalAlignment="Center"
+                            Margin="8,4,0,0"
+                            Focusable="True"
+                            Cursor="Help"
+                            ToolTip="{Binding CurrentPageInformation}"
+                            AutomationProperties.Name="{Binding PageInformationLabel}"
+                            AutomationProperties.HelpText="{Binding CurrentPageInformation}"
+                            ToolTipService.InitialShowDelay="200"
+                            ToolTipService.ShowDuration="60000">
+                            <Border.Style>
+                                <Style
+                                    TargetType="Border">
+                                    <Setter
+                                        Property="Background"
+                                        Value="Transparent" />
+                                    <Setter
+                                        Property="TextElement.Foreground"
+                                        Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <Style.Triggers>
+                                        <Trigger
+                                            Property="IsMouseOver"
+                                            Value="True">
+                                            <Setter
+                                                Property="Background"
+                                                Value="{DynamicResource CurrentSentenceBackground}" />
+                                            <Setter
+                                                Property="TextElement.Foreground"
+                                                Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                        </Trigger>
+                                        <Trigger
+                                            Property="IsKeyboardFocused"
+                                            Value="True">
+                                            <Setter
+                                                Property="Background"
+                                                Value="{DynamicResource CurrentSentenceBackground}" />
+                                            <Setter
+                                                Property="TextElement.Foreground"
+                                                Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <ui:SymbolIcon
+                                Symbol="Info24"
+                                FontSize="18"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Border>
+                    </StackPanel>
                     <ui:TextBlock
                         Text="{Binding SettingsStatus}"
                         Foreground="{DynamicResource WarningForeground}"

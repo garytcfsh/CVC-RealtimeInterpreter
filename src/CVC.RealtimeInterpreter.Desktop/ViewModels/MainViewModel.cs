@@ -131,11 +131,15 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CurrentPageTitle))]
+    [NotifyPropertyChangedFor(nameof(CurrentPageInformation))]
     private bool isSettingsPage;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CurrentPageTitle))]
+    [NotifyPropertyChangedFor(nameof(CurrentPageInformation))]
     private bool isAiSettingsPage;
+
+    public string CurrentPageInformation => IsAiSettingsPage ? ProviderNotice : IsSettingsPage ? SaveNotice : PreviewNotice;
 
     public string CurrentPageTitle => IsAiSettingsPage
         ? $"{SettingsTitle} / {AiLabel}"
@@ -157,8 +161,7 @@ public partial class MainViewModel : ObservableObject
     public string RetrySpeechLabel => UseChinese ? "重試語音" : "Retry speech";
     public string StartLabel => UseChinese ? "開始" : "Start";
     public string StopLabel => UseChinese ? "停止" : "Stop";
-    public string NoticeCollapseLabel => UseChinese ? "收合訊息" : "Collapse message";
-    public string NoticeExpandLabel => UseChinese ? "顯示訊息" : "Show message";
+    public string PageInformationLabel => UseChinese ? "頁面說明" : "Page information";
     public string ThemeLabel => UseChinese ? "佈景主題" : "Theme";
     public string LanguageLabel => UseChinese ? "介面語言" : "Interface language";
     public string TextSizeLabel => UseChinese ? "文字大小（兩欄同步）" : "Text size (both columns)";
@@ -201,8 +204,8 @@ public partial class MainViewModel : ObservableObject
 
         foreach (string name in new[]
         {
-            nameof(UseChinese), nameof(CurrentPageTitle), nameof(HomeLabel), nameof(LiveTitle), nameof(SettingsTitle), nameof(PreviewNotice),
-            nameof(ReturnToLiveLabel), nameof(StartLabel), nameof(NoticeCollapseLabel), nameof(NoticeExpandLabel),
+            nameof(UseChinese), nameof(CurrentPageTitle), nameof(CurrentPageInformation), nameof(HomeLabel), nameof(LiveTitle), nameof(SettingsTitle), nameof(PreviewNotice),
+            nameof(ReturnToLiveLabel), nameof(StartLabel), nameof(PageInformationLabel),
             nameof(StopLabel),
             nameof(ThemeLabel), nameof(LanguageLabel), nameof(TextSizeLabel), nameof(VoiceLabel),
             nameof(StaleLabel), nameof(StorageLabel), nameof(ProviderNotice), nameof(SaveNotice), nameof(EmptyNotice),

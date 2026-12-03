@@ -77,7 +77,7 @@ internal static class PreviewRenderer
 
             await RenderAsync(directory, theme, new Size(900, 620), 0,
                 InterfaceLanguage.TraditionalChinese, 48);
-            await RenderAsync(directory, theme, new Size(1280, 850), 1,
+            await RenderAsync(directory, theme, new Size(900, 620), 1,
                 InterfaceLanguage.TraditionalChinese, 24);
             await RenderAsync(directory, theme, new Size(900, 620), 0,
                 InterfaceLanguage.English, 24, collapsePane: true);
@@ -312,6 +312,107 @@ internal static class PreviewRenderer
         content.UpdateLayout();
 
         NavigationView navigation = (NavigationView)window.FindName("RootNavigation");
+        Border information = (Border)window.FindName("PageInformationHint");
+        FrameworkElement pageTitle = (FrameworkElement)window.FindName("PageTitleText");
+        Rect titleBounds = pageTitle.TransformToAncestor(content).TransformBounds(new Rect(pageTitle.RenderSize));
+        Rect informationBounds = information.TransformToAncestor(content).TransformBounds(new Rect(information.RenderSize));
+        double centerOffset = informationBounds.Top + informationBounds.Height / 2 - (titleBounds.Top + titleBounds.Height / 2);
+        if (informationBounds.Left <= titleBounds.Right || Math.Abs(centerOffset) > 3 ||
+            !Equals(information.ToolTip, viewModel.CurrentPageInformation) || string.IsNullOrWhiteSpace(viewModel.CurrentPageInformation))
+        {
+            throw new InvalidOperationException("Page information must be a tooltip beside the current page title.");
+        }
+
+        if (page == 1)
+        {
+            SettingsPage general = (SettingsPage)pageProvider.GetPage(typeof(SettingsPage))!;
+            ScrollViewer scroller = (ScrollViewer)general.FindName("GeneralScroller");
+            Rect scrollerBounds = scroller.TransformToAncestor(content).TransformBounds(new Rect(scroller.RenderSize));
+            if (scrollerBounds.Bottom > content.ActualHeight + 1 ||
+                (size.Height == 620 && (scroller.ScrollableHeight <= 0 || scroller.ComputedVerticalScrollBarVisibility != Visibility.Visible)))
+            {
+                throw new InvalidOperationException(
+                    $"General settings must have a scrollbar within the visible window. Bottom={scrollerBounds.Bottom:0}, window={content.ActualHeight:0}, scrollable={scroller.ScrollableHeight:0}.");
+            }
+
+            foreach (ComboBox selector in FindVisuals<ComboBox>(general))
+            {
+                Rect bounds = selector.TransformToAncestor(general).TransformBounds(new Rect(selector.RenderSize));
+                if (bounds.Left < 0 || bounds.Right > general.ActualWidth + 1)
+                {
+                    throw new InvalidOperationException("General settings selectors must fit the page width.");
+                }
+            }
+
+            if (scroller.ScrollableHeight > 0)
+            {
+                UIElement wheelTarget = (ComboBox)general.FindName("AudioInputSelector");
+                wheelTarget.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120)
+                {
+                    RoutedEvent = System.Windows.Input.Mouse.MouseWheelEvent
+                });
+                await SettleLayoutAsync(content);
+                if (scroller.VerticalOffset <= 0)
+                {
+                    throw new InvalidOperationException("The mouse wheel over a closed audio selector must scroll General settings.");
+                }
+            }
+
+            scroller.ScrollToEnd();
+            await SettleLayoutAsync(content);
+            FrameworkElement storage = (FrameworkElement)general.FindName("StorageLocationText");
+            Rect storageBounds = storage.TransformToAncestor(content).TransformBounds(new Rect(storage.RenderSize));
+            if (storageBounds.Top < scrollerBounds.Top || storageBounds.Bottom > scrollerBounds.Bottom + 1)
+            {
+                throw new InvalidOperationException("The last General setting must remain reachable by scrolling.");
+            }
+
+            scroller.ScrollToTop();
+            await SettleLayoutAsync(content);
+        }
+
+        if (page == 2)
+        {
+            AiSettingsPage ai = (AiSettingsPage)pageProvider.GetPage(typeof(AiSettingsPage))!;
+            ListBox cards = (ListBox)ai.FindName("ServiceStatusList");
+            TabView panes = (TabView)ai.FindName("AiTabs");
+            for (int index = 0; index < 3; index++)
+            {
+                cards.SelectedIndex = index;
+                await SettleLayoutAsync(content);
+                if (panes.SelectedIndex != index || FindVisuals<TabPanel>(panes).Any())
+                {
+                    throw new InvalidOperationException("Service cards must switch content without a duplicate tab strip.");
+                }
+            }
+
+            cards.SelectedIndex = 0;
+            await SettleLayoutAsync(content);
+        }
+
+        if (page == 0 && size.Width == 900 && language == InterfaceLanguage.TraditionalChinese && fontSize == 48)
+        {
+            ToolTip tooltip = new()
+            {
+                Content = viewModel.CurrentPageInformation,
+                PlacementTarget = information
+            };
+            tooltip.IsOpen = true;
+            await SettleLayoutAsync(tooltip);
+            foreach (double scale in new[] { 1d, 1.25, 1.5 })
+            {
+                RenderTargetBitmap tooltipBitmap = new((int)Math.Ceiling(tooltip.ActualWidth * scale),
+                    (int)Math.Ceiling(tooltip.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                tooltipBitmap.Render(tooltip);
+                PngBitmapEncoder tooltipEncoder = new();
+                tooltipEncoder.Frames.Add(BitmapFrame.Create(tooltipBitmap));
+                using FileStream tooltipFile = File.Create(Path.Combine(directory, $"{theme}-information-tooltip-{scale * 100:0}.png"));
+                tooltipEncoder.Save(tooltipFile);
+            }
+
+            tooltip.IsOpen = false;
+        }
 
         if (page == 0)
         {
@@ -978,10 +1079,16 @@ internal static class PreviewRenderer
         TabView tabs = (TabView)page.FindName("AiTabs");
         if (tabs.Style?.BasedOn is null || tabs.Items.Count != 3)
         {
-            throw new InvalidOperationException("AI settings need three service tabs that use the WPF-UI base styles.");
+            throw new InvalidOperationException("AI settings need three service content panes that retain the WPF-UI base styles.");
         }
 
-        tabs.SelectedIndex = 1;
+        ListBox serviceCards = (ListBox)page.FindName("ServiceStatusList");
+        serviceCards.SelectedIndex = 1;
+        await SettleLayoutAsync(page);
+        if (tabs.SelectedIndex != 1 || serviceCards.Items.Count != 3)
+        {
+            throw new InvalidOperationException("Service cards must switch the settings content.");
+        }
         await SettleLayoutAsync(page);
         Wpf.Ui.Controls.PasswordBox keyEditor = FindKeyEditor(page, custom)
             ?? throw new InvalidOperationException("Each model card must expose its own API key editor.");
@@ -1022,20 +1129,6 @@ internal static class PreviewRenderer
         if (!viewModel.SttEnabled || !viewModel.TranslationEnabled || !viewModel.IsSpeechMode)
         {
             throw new InvalidOperationException("Selecting the models again must enable all three services.");
-        }
-
-        foreach (CollapsibleNotice notice in FindVisuals<CollapsibleNotice>(page))
-        {
-            double expanded = notice.ActualHeight;
-            notice.IsExpanded = false;
-            await SettleLayoutAsync(page);
-            double collapsed = notice.ActualHeight;
-            notice.IsExpanded = true;
-            await SettleLayoutAsync(page);
-            if (expanded <= 0 || collapsed <= 0 || collapsed >= expanded || collapsed > 48)
-            {
-                throw new InvalidOperationException("The page message must collapse to a small icon and expand again.");
-            }
         }
 
         tabs.SelectedIndex = 0;

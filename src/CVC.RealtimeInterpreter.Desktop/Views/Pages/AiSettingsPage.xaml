@@ -183,31 +183,83 @@
             <RowDefinition
                 Height="*" />
         </Grid.RowDefinitions>
-        <controls:CollapsibleNotice
-            Message="{Binding ProviderNotice}"
-            CollapseText="{Binding NoticeCollapseLabel}"
-            ExpandText="{Binding NoticeExpandLabel}"
-            Margin="0,0,0,12" />
+
         <StackPanel
             Grid.Row="1"
             Margin="0,0,0,12">
-            <ItemsControl
+            <ListBox
                 x:Name="ServiceStatusList"
                 ItemsSource="{Binding ServiceStatuses}"
+                SelectedIndex="{Binding SelectedIndex, ElementName=AiTabs, Mode=TwoWay}"
+                BorderThickness="0"
+                Padding="0"
+                Background="Transparent"
+                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                ScrollViewer.VerticalScrollBarVisibility="Disabled"
                 Margin="0,0,0,12">
-                <ItemsControl.ItemsPanel>
+                <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>
                         <UniformGrid
                             Rows="1" />
                     </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemContainerStyle>
+                    <Style
+                        TargetType="ListBoxItem"
+                        BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                        <Setter
+                            Property="HorizontalContentAlignment"
+                            Value="Stretch" />
+                        <Setter
+                            Property="Margin"
+                            Value="0,0,6,0" />
+                        <Setter
+                            Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate
+                                    TargetType="ListBoxItem">
+                                    <Border
+                                        x:Name="ServiceCardBorder"
+                                        Background="{DynamicResource PreviewBackground}"
+                                        BorderBrush="Transparent"
+                                        BorderThickness="2"
+                                        CornerRadius="6">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger
+                                            Property="IsSelected"
+                                            Value="True">
+                                            <Setter
+                                                TargetName="ServiceCardBorder"
+                                                Property="BorderBrush"
+                                                Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                            <Setter
+                                                TargetName="ServiceCardBorder"
+                                                Property="Background"
+                                                Value="{DynamicResource CurrentSentenceBackground}" />
+                                        </Trigger>
+                                        <Trigger
+                                            Property="IsKeyboardFocusWithin"
+                                            Value="True">
+                                            <Setter
+                                                TargetName="ServiceCardBorder"
+                                                Property="BorderBrush"
+                                                Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
                     <DataTemplate>
                         <Border
-                            Background="{DynamicResource PreviewBackground}"
+                            Background="Transparent"
                             CornerRadius="6"
                             Padding="12,8"
-                            Margin="0,0,8,0">
+                            Margin="0">
                             <StackPanel>
                                 <ui:TextBlock
                                     Text="{Binding Title}"
@@ -238,8 +290,8 @@
                             </StackPanel>
                         </Border>
                     </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                </ListBox.ItemTemplate>
+            </ListBox>
             <ui:TextBlock
                 Text="{Binding SaveNotice}"
                 TextWrapping="Wrap"
@@ -251,8 +303,18 @@
         </StackPanel>
         <ui:TabView
             x:Name="AiTabs"
+            SelectedIndex="0"
             IsEnabled="{Binding Providers.CanManage}"
             Grid.Row="2">
+            <ui:TabView.Template>
+                <ControlTemplate
+                    TargetType="ui:TabView">
+                    <ContentPresenter
+                        x:Name="PART_SelectedContentHost"
+                        ContentSource="SelectedContent"
+                        SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </ui:TabView.Template>
             <ui:TabViewItem
                 Header="{Binding Providers.Sections[0].Title}">
                 <ScrollViewer
@@ -264,6 +326,7 @@
                         Margin="0,12,8,16">
                         <ContentControl
                             x:Name="SttSection"
+                            IsEnabled="{Binding Providers.CanManage}"
                             Content="{Binding Providers.Sections[0]}"
                             ContentTemplate="{StaticResource ServiceSectionTemplate}" />
                         <ui:Button
@@ -299,6 +362,7 @@
                         Margin="0,12,8,16">
                         <ContentControl
                             x:Name="TranslationSection"
+                            IsEnabled="{Binding Providers.CanManage}"
                             Content="{Binding Providers.Sections[1]}"
                             ContentTemplate="{StaticResource ServiceSectionTemplate}" />
                         <ui:Button
@@ -323,6 +387,7 @@
                         Margin="0,12,8,16">
                         <ContentControl
                             x:Name="SpeechSection"
+                            IsEnabled="{Binding Providers.CanManage}"
                             Content="{Binding Providers.Sections[2]}"
                             ContentTemplate="{StaticResource ServiceSectionTemplate}" />
                         <ui:CardControl
