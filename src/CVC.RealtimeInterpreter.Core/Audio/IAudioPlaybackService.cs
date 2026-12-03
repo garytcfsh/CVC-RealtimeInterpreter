@@ -10,6 +10,14 @@ public interface IAudioOutputLevelSource
     AudioSignalLevel ReadSignalLevel();
 }
 
+public interface IAudioOutputMuteControl
+{
+    bool IsMuted
+    {
+        get; set;
+    }
+}
+
 public sealed record AudioOutputDevice(string? Id, string Name, bool IsAvailable = true);
 
 public interface IAudioOutputDeviceProvider

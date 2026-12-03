@@ -25,7 +25,7 @@ public partial class MainViewModel
     private AudioSignalLevel outputSignalLevel = AudioSignalLevel.Empty;
 
     public string OutputLevelLabel => UseChinese ? "輸出音量" : "Output level";
-    public string OutputSignalStatus => outputSignalLevel.IsReceivingAudio
+    public string OutputSignalStatus => IsOutputMuted ? (UseChinese ? "AI 語音輸出已靜音" : "AI speech output muted") : outputSignalLevel.IsReceivingAudio
         ? !outputSignalLevel.IsFormatSupported
             ? UseChinese ? "播放中 · 無法顯示音量" : "Playing · level unavailable"
             : UseChinese ? "正在播放 AI 語音" : "Playing AI speech"
@@ -167,6 +167,7 @@ public partial class MainViewModel
         {
             nameof(InputLabel), nameof(RefreshInputsLabel), nameof(InputHelp), nameof(InputLevelLabel),
             nameof(OutputLevelLabel), nameof(OutputSignalStatus),
+            nameof(MuteLabel), nameof(MuteHelp), nameof(MuteToolTip),
             nameof(OutputLabel), nameof(RefreshOutputsLabel), nameof(OutputHelp), nameof(AudioOutputStatus)
         })
         {
@@ -211,7 +212,7 @@ public partial class MainViewModel
     private void SignalTimer_Tick(object? sender, EventArgs e)
     {
         outputSignalLevel = (audioOutputDeviceProvider as IAudioOutputLevelSource)?.ReadSignalLevel() ?? AudioSignalLevel.Empty;
-        OutputLevel = outputSignalLevel.Peak > 0
+        OutputLevel = !IsOutputMuted && outputSignalLevel.Peak > 0
             ? Math.Clamp((20 * Math.Log10(outputSignalLevel.Peak) + 60) / 60 * 100, 0, 100)
             : 0;
         OnPropertyChanged(nameof(OutputSignalStatus));
@@ -235,6 +236,7 @@ public partial class MainViewModel
 
     private async Task ChangeInputAsync(string id)
     {
+        CancelSpeechJobs();
         changingInput = true;
         NotifyAudioState();
         try
@@ -280,6 +282,7 @@ public partial class MainViewModel
     [RelayCommand(CanExecute = nameof(CanStopAudio))]
     private async Task StopAudioAsync()
     {
+        CancelSpeechJobs();
         if (liveSession is not null)
         {
             await liveSession.StopAsync();
@@ -292,6 +295,7 @@ public partial class MainViewModel
 
     public async Task ShutdownAsync()
     {
+        ReleaseMute();
         closing = true;
         speechLifetime.Cancel();
         CancelSpeechJobs();

@@ -6,9 +6,16 @@ using CVC.RealtimeInterpreter.Core.Audio;
 
 namespace CVC.RealtimeInterpreter.Core.Platforms.Windows;
 
-public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioOutputDeviceProvider, IAudioOutputLevelSource
+public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioOutputDeviceProvider, IAudioOutputLevelSource, IAudioOutputMuteControl
 {
     private AudioSignalMeter? outputMeter;
+    private readonly AudioOutputMuteControl muteControl = new();
+
+    public bool IsMuted
+    {
+        get => muteControl.IsMuted;
+        set => muteControl.IsMuted = value;
+    }
 
     public AudioSignalLevel ReadSignalLevel() => Volatile.Read(ref outputMeter)?.Read() ?? AudioSignalLevel.Empty;
 
@@ -80,7 +87,7 @@ public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioO
         Volatile.Write(ref outputMeter, meter);
         try
         {
-            output.Init(new MeteredWaveProvider(reader, meter));
+            output.Init(new MeteredWaveProvider(reader, meter, muteControl));
             cancellationToken.ThrowIfCancellationRequested();
             output.Play();
             using CancellationTokenRegistration registration = cancellationToken.Register(output.Stop);
@@ -97,7 +104,7 @@ public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioO
         }
     }
 
-    private sealed class MeteredWaveProvider(IWaveProvider source, AudioSignalMeter meter) : IWaveProvider
+    private sealed class MeteredWaveProvider(IWaveProvider source, AudioSignalMeter meter, AudioOutputMuteControl muteControl) : IWaveProvider
     {
         public WaveFormat WaveFormat => source.WaveFormat;
 
@@ -112,8 +119,9 @@ public sealed class WindowsAudioPlaybackService : IAudioPlaybackService, IAudioO
                 WaveFormatEncoding.IeeeFloat => AudioSampleEncoding.Float,
                 _ => (AudioSampleEncoding)(-1)
             };
-            meter.Measure(buffer[..read],
-                new(WaveFormat.SampleRate, WaveFormat.Channels, WaveFormat.BitsPerSample, encoding));
+            AudioInputFormat format = new(WaveFormat.SampleRate, WaveFormat.Channels, WaveFormat.BitsPerSample, encoding);
+            muteControl.Apply(buffer[..read], format);
+            meter.Measure(buffer[..read], format);
             return read;
         }
     }

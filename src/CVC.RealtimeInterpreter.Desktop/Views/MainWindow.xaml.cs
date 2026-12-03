@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Input;
 using CVC.RealtimeInterpreter.Core.Configuration;
 using CVC.RealtimeInterpreter.Desktop.ViewModels;
 using CVC.RealtimeInterpreter.Desktop.Views.Pages;
@@ -38,6 +39,27 @@ public partial class MainWindow : FluentWindow
         ApplicationThemeManager.Changed += ThemeManager_Changed;
         Closing += Window_Closing;
         Closed += Window_Closed;
+        PreviewKeyDown += MuteShortcut_KeyDown;
+        PreviewKeyUp += MuteShortcut_KeyUp;
+        Deactivated += (_, _) => viewModel.ReleaseMute();
+    }
+
+    private void MuteShortcut_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F8)
+        {
+            viewModel.SetMuteHeld(MuteHoldSource.Shortcut, true);
+            e.Handled = true;
+        }
+    }
+
+    private void MuteShortcut_KeyUp(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F8)
+        {
+            viewModel.SetMuteHeld(MuteHoldSource.Shortcut, false);
+            e.Handled = true;
+        }
     }
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)

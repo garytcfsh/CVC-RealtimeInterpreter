@@ -311,6 +311,41 @@ internal static class PreviewRenderer
 
             VerifyWithinHome(input, home, content);
             VerifyWithinHome(output, home, content);
+            Wpf.Ui.Controls.Button mute = (Wpf.Ui.Controls.Button)home.FindName("HoldMuteButton");
+            VerifyWithinHome(mute, home, content);
+            window.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                presentationSource, Environment.TickCount, System.Windows.Input.Key.F8)
+            {
+                RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent
+            });
+            if (!viewModel.IsOutputMuted || !outputDevices.IsMuted)
+            {
+                throw new InvalidOperationException("Holding F8 must mute the actual output control.");
+            }
+
+            viewModel.SetMuteHeld(MuteHoldSource.Pointer, true);
+            window.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                presentationSource, Environment.TickCount, System.Windows.Input.Key.F8)
+            {
+                RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyUpEvent
+            });
+            if (!viewModel.IsOutputMuted || !outputDevices.IsMuted || viewModel.OutputLevel != 0)
+            {
+                throw new InvalidOperationException("Releasing F8 must preserve a simultaneous pointer mute hold.");
+            }
+
+            viewModel.SetMuteHeld(MuteHoldSource.Pointer, false);
+            if (viewModel.IsOutputMuted || outputDevices.IsMuted)
+            {
+                throw new InvalidOperationException("Releasing all mute holds must restore output.");
+            }
+
+            viewModel.SetMuteHeld(MuteHoldSource.Shortcut, true);
+            viewModel.ReleaseMute();
+            if (viewModel.IsOutputMuted || outputDevices.IsMuted)
+            {
+                throw new InvalidOperationException("Loss of activation must clear mute holds.");
+            }
             Wpf.Ui.Controls.SymbolIcon sourceIcon = (Wpf.Ui.Controls.SymbolIcon)home.FindName("InputSourceIcon");
             if (sourceIcon.ActualWidth > 16 || sourceIcon.ActualHeight > 16 ||
                 !viewModel.InputSourceDetails.Contains(viewModel.SelectedInputDevice?.Name ?? string.Empty, StringComparison.Ordinal) ||

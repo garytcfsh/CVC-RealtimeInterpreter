@@ -169,7 +169,7 @@ Core enforces ordering, stale-content rules, mode selection, and cancellation. V
 - Keep capture, network processing, playback, and persistence off the UI thread. Desktop marshals presentation updates onto its dispatcher.
 - Use explicit asynchronous lifetimes, cancellation, and bounded audio/speech queues. Specify overload behavior so slow generation cannot accumulate unlimited audio.
 - Use a streaming provider connection with short-lived input buffers. Do not retain outage audio or save recordings.
-- Mute stops local playback immediately and invalidates queued playback work. Late synthesis responses must not accidentally restart audio after mute, Stop, device replacement, or session changes.
+- Hold-to-mute silences output samples while playback time and the speech queue continue; release restores subsequent audio without replay. Stop, device replacement, and session changes cancel playback work, and late synthesis responses must not restart it.
 - Resume selects the newest finalized sentence. Automatic stale skipping finishes the currently playing sentence before dropping stale queued content.
 - Stop ends capture/playback immediately, then permits at most five seconds of finalization before saving completed segments.
 - Isolate failures: storage errors must not stop interpretation; translation errors must not stop available Mandarin transcription; synthesis errors must not remove the bilingual display.

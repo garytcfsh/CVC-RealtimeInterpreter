@@ -85,8 +85,13 @@ internal sealed class PreviewAudioBackend : IAudioInputBackend
 
 }
 
-internal sealed class PreviewAudioOutputDeviceProvider : IAudioOutputDeviceProvider
+internal sealed class PreviewAudioOutputDeviceProvider : IAudioOutputDeviceProvider, IAudioOutputMuteControl
 {
+    public bool IsMuted
+    {
+        get; set;
+    }
+
     public Task<IReadOnlyList<AudioOutputDevice>> GetDevicesAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
