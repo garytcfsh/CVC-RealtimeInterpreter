@@ -62,6 +62,10 @@ internal static class PreviewRenderer
 
         foreach (ThemePreference theme in new[] { ThemePreference.Light, ThemePreference.Dark })
         {
+            await RenderAsync(directory, theme, new Size(1280, 850), 0,
+                InterfaceLanguage.English, 24, speechProgressPreview: true);
+            await RenderAsync(directory, theme, new Size(900, 620), 0,
+                InterfaceLanguage.TraditionalChinese, 48, speechProgressPreview: true);
             foreach (Size size in new[] { new Size(900, 620), new Size(1280, 850) })
             {
                 foreach (int page in new[] { 0, 1, 2 })
@@ -127,7 +131,8 @@ internal static class PreviewRenderer
         bool providerTab = false,
         bool providerModels = false,
         HomeServicePreview? serviceState = null,
-        bool groqStt = false)
+        bool groqStt = false,
+        bool speechProgressPreview = false)
     {
         AppSettings settings = new()
         {
@@ -203,6 +208,20 @@ internal static class PreviewRenderer
         if (serviceState is null)
         {
             viewModel.LoadPreviewCommand.Execute(null);
+        }
+        if (speechProgressPreview)
+        {
+            const string sample = "May the peace of God be with you today.";
+            SpeechTextProgress progress = new(sample);
+            progress.Advance(new(TimeSpan.FromSeconds(4.5), TimeSpan.FromSeconds(10),
+                [new(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3.5))]));
+            viewModel.Segments[0] = viewModel.Segments[0] with
+            {
+                Mandarin = "願上帝的平安今天與你們同在。",
+                English = sample,
+                SpeechOutputState = SpeechOutputState.Playing,
+                SpeechProgress = progress
+            };
         }
         if (audioState is not null)
         {
@@ -296,6 +315,25 @@ internal static class PreviewRenderer
         if (page == 0)
         {
             HomePage home = (HomePage)pageProvider.GetPage(typeof(HomePage))!;
+            if (speechProgressPreview)
+            {
+                SpeechTextBlock text = FindVisuals<SpeechTextBlock>(home).First();
+                var runs = text.Inlines.Cast<System.Windows.Documents.Run>().ToArray();
+                SpeechTextProgress progress = viewModel.Segments[0].SpeechProgress!;
+                if (string.Concat(runs.Select(run => run.Text)) != progress.Text ||
+                    !runs.Any(run => run.TextDecorations?.Count > 0) ||
+                    !runs.Any(run => run.Background is not null) ||
+                    !runs.Any(run => Equals(run.Foreground, Application.Current.Resources["SpeechCompletedForeground"])))
+                {
+                    throw new InvalidOperationException("Speech text must show completed words, muted strikes, and current phrase shading without changing the text.");
+                }
+
+                progress.Advance(new(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), []));
+                if (!runs.SequenceEqual(text.Inlines.Cast<System.Windows.Documents.Run>()))
+                {
+                    throw new InvalidOperationException("Speech progress must reuse inline runs rather than rebuilding transcript rows.");
+                }
+            }
             FrameworkElement start = (FrameworkElement)home.FindName("StartSessionButton");
             FrameworkElement input = (FrameworkElement)home.FindName("InputLevelMeter");
             FrameworkElement output = (FrameworkElement)home.FindName("OutputLevelMeter");
@@ -507,6 +545,10 @@ internal static class PreviewRenderer
         if (groqStt)
         {
             fileName = Path.GetFileNameWithoutExtension(fileName) + "-groq-stt.png";
+        }
+        if (speechProgressPreview)
+        {
+            fileName = Path.GetFileNameWithoutExtension(fileName) + "-speech-progress.png";
         }
         using (FileStream stream = File.Create(Path.Combine(directory, fileName)))
         {

@@ -123,6 +123,12 @@ public partial class MainWindow : FluentWindow
         Application.Current.Resources["CurrentSentenceBackground"] = new SolidColorBrush(dark
             ? Color.FromRgb(27, 54, 82)
             : Color.FromRgb(226, 239, 254));
+        Application.Current.Resources["SpeechCompletedForeground"] = new SolidColorBrush(dark
+            ? Color.FromRgb(139, 211, 185)
+            : Color.FromRgb(25, 105, 78));
+        Application.Current.Resources["SpeechPhraseBackground"] = new SolidColorBrush(dark
+            ? Color.FromRgb(54, 69, 91)
+            : Color.FromRgb(218, 230, 248));
         Application.Current.Resources["PreviewBackground"] = new SolidColorBrush(dark
             ? Color.FromRgb(45, 48, 54)
             : Color.FromRgb(237, 240, 245));

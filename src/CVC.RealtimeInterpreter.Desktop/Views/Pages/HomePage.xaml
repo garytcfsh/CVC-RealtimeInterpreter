@@ -321,8 +321,10 @@
                                 <StackPanel
                                     Grid.Column="1"
                                     Margin="16,0,0,0">
-                                    <ui:TextBlock
-                                        Text="{Binding English}"
+                                    <controls:SpeechTextBlock
+                                        Transcript="{Binding English}"
+                                        Progress="{Binding SpeechProgress}"
+                                        ToolTip="{Binding DataContext.SpeechProgressHelp, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                         TextWrapping="Wrap"
                                         FontSize="{Binding DataContext.TranscriptFontSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
                                         <ui:TextBlock.Style>
@@ -342,7 +344,7 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </ui:TextBlock.Style>
-                                    </ui:TextBlock>
+                                    </controls:SpeechTextBlock>
                                     <StackPanel
                                         Orientation="Horizontal"
                                         Visibility="{Binding DataContext.IsSpeechMode, RelativeSource={RelativeSource AncestorType=ItemsControl}, Converter={StaticResource BoolVisibility}}">
@@ -356,14 +358,14 @@
                                                     TargetType="ui:TextBlock">
                                                     <Setter
                                                         Property="Visibility"
-                                                        Value="Visible" />
+                                                        Value="Collapsed" />
                                                     <Style.Triggers>
                                                         <DataTrigger
-                                                            Binding="{Binding SpeechStatusLabel}"
-                                                            Value="">
+                                                            Binding="{Binding SpeechOutputState}"
+                                                            Value="Failed">
                                                             <Setter
                                                                 Property="Visibility"
-                                                                Value="Collapsed" />
+                                                                Value="Visible" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>

@@ -10,14 +10,22 @@ public sealed class SpeechOutputTester(OpenAiSpeechSynthesisServiceFactory facto
     IAudioPlaybackService playback)
 {
     public async Task SynthesizeAndPlayAsync(ProviderConfiguration configuration, TranscriptSegment segment,
-        SpeechVoice voice, string? outputDeviceId, CancellationToken cancellationToken, Action? playbackStarted = null)
+        SpeechVoice voice, string? outputDeviceId, CancellationToken cancellationToken, Action? playbackStarted = null,
+        Action<AudioPlaybackProgress>? progress = null)
     {
         ISpeechSynthesisService service = await factory.CreateAsync(configuration, cancellationToken)
             .ConfigureAwait(false);
         ReadOnlyMemory<byte> audio = await service.SynthesizeAsync(segment, voice, cancellationToken)
             .ConfigureAwait(false);
         playbackStarted?.Invoke();
-        await playback.PlayAsync(audio, outputDeviceId, cancellationToken).ConfigureAwait(false);
+        if (playback is IAudioPlaybackProgressService timed && progress is not null)
+        {
+            await timed.PlayAsync(audio, outputDeviceId, cancellationToken, progress).ConfigureAwait(false);
+        }
+        else
+        {
+            await playback.PlayAsync(audio, outputDeviceId, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public Task TestAsync(ProviderConfiguration configuration, SpeechVoice voice, string? outputDeviceId,

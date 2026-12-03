@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using CVC.RealtimeInterpreter.Core.Providers;
 using CVC.RealtimeInterpreter.Core.Transcripts;
+using CVC.RealtimeInterpreter.Core.Audio;
 
 namespace CVC.RealtimeInterpreter.Desktop.ViewModels;
 
@@ -13,6 +14,9 @@ public partial class MainViewModel
     private LiveSessionSnapshot liveSnapshot = new(LiveSessionState.Stopped);
 
     public string RetryAiLabel => UseChinese ? "重試 AI" : "Retry AI";
+    public string SpeechProgressHelp => UseChinese
+        ? "淡底色：目前播放的短語；綠色：已播放；刪除線：因靜音略過。單字位置依音訊長度估算；若單字有部分被靜音，整個單字會加刪除線。"
+        : "Shading: current phrase. Green: played. Strikethrough: muted. Word positions are estimated from audio duration; muting part of a word strikes the whole word.";
     public bool CanRetryAi => !closing && (liveSnapshot.State == LiveSessionState.Error ||
         liveSnapshot.TranslationFailure is not null) && liveSnapshot.State != LiveSessionState.Finishing;
     public bool ShowRetryAi => liveSnapshot.State == LiveSessionState.Error || liveSnapshot.TranslationFailure is not null;
@@ -82,10 +86,18 @@ public partial class MainViewModel
             session.Changed += snapshot => DispatchLive(() =>
             {
                 liveSnapshot = snapshot;
+                if (snapshot.State is LiveSessionState.Finishing or LiveSessionState.Stopped or LiveSessionState.Error)
+                {
+                    CancelSpeechJobs();
+                }
                 RefreshLiveLabels();
                 NotifyAudioState();
             });
-            session.HistoryReset += () => DispatchLive(Segments.Clear);
+            session.HistoryReset += () => DispatchLive(() =>
+            {
+                CancelSpeechJobs();
+                Segments.Clear();
+            });
             session.SegmentChanged += segment => DispatchLive(() =>
             {
                 TranscriptSegment? old = Segments.FirstOrDefault(item => item.Id == segment.Id);
@@ -101,10 +113,23 @@ public partial class MainViewModel
                 }
                 else
                 {
+                    if (old.English == segment.English)
+                    {
+                        segment = segment with
+                        {
+                            SpeechOutputState = old.SpeechOutputState,
+                            SpeechOutputFailure = old.SpeechOutputFailure,
+                            SpeechStatusLabel = old.SpeechStatusLabel,
+                            CanRetrySpeech = old.CanRetrySpeech,
+                            SpeechProgress = old.SpeechProgress
+                        };
+                    }
+
                     Segments[Segments.IndexOf(old)] = segment;
                 }
 
-                if (IsSpeechMode && IsSpeechReady(segment))
+                if (IsSpeechMode && IsSpeechReady(segment) &&
+                    liveSnapshot.State is LiveSessionState.Running or LiveSessionState.Reconnecting)
                 {
                     QueueSpeech(segment);
                 }
@@ -134,6 +159,7 @@ public partial class MainViewModel
 
     private void RefreshLiveLabels()
     {
+        OnPropertyChanged(nameof(SpeechProgressHelp));
         OnPropertyChanged(nameof(LiveStatus));
         OnPropertyChanged(nameof(RetryAiLabel));
         OnPropertyChanged(nameof(ShowRetryAi));
@@ -174,7 +200,7 @@ public partial class MainViewModel
             speechTasks.Add(task);
         }
 
-        UpdateSpeechState(segment.Id, SpeechOutputState.Queued);
+        UpdateSpeechState(segment.Id, SpeechOutputState.Queued, cancellation.Token);
         release.SetResult();
 
         _ = task.ContinueWith(_ =>
@@ -196,26 +222,58 @@ public partial class MainViewModel
 
     private async Task SpeakAsync(TranscriptSegment segment, CancellationToken cancellationToken)
     {
+        SpeechTextProgress textProgress = new(segment.English);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            UpdateSpeechState(segment.Id, SpeechOutputState.Generating);
+            UpdateSpeechState(segment.Id, SpeechOutputState.Generating, cancellationToken);
             await speechOutputTester!.SynthesizeAndPlayAsync(Providers.State, segment, Voice, audioOutputDeviceId,
                 cancellationToken,
-                () => UpdateSpeechState(segment.Id, SpeechOutputState.Playing)).ConfigureAwait(false);
-            UpdateSpeechState(segment.Id, SpeechOutputState.Played);
+                () => UpdateSpeechState(segment.Id, SpeechOutputState.Playing, cancellationToken),
+                progress => DispatchLive(() =>
+                {
+                    TranscriptSegment? current = Segments.FirstOrDefault(item => item.Id == segment.Id);
+                    if (cancellationToken.IsCancellationRequested || current is null || current.English != segment.English)
+                    {
+                        return;
+                    }
+
+                    if (!ReferenceEquals(current.SpeechProgress, textProgress))
+                    {
+                        Segments[Segments.IndexOf(current)] = current with
+                        {
+                            SpeechProgress = textProgress
+                        };
+                    }
+
+                    textProgress.Advance(progress);
+                })).ConfigureAwait(false);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                UpdateSpeechState(segment.Id, SpeechOutputState.Played, cancellationToken);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (LiveAiException exception)
         {
-            UpdateSpeechFailure(segment.Id, ToSpeechFailure(exception.Failure));
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                UpdateSpeechFailure(segment.Id, ToSpeechFailure(exception.Failure), cancellationToken);
+            }
         }
         catch (Exception exception) when (exception is IOException or HttpRequestException or
             UnauthorizedAccessException or InvalidOperationException or NotSupportedException or COMException)
         {
-            UpdateSpeechFailure(segment.Id, SpeechOutputFailure.Playback);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                UpdateSpeechFailure(segment.Id, SpeechOutputFailure.Playback, cancellationToken);
+            }
+        }
+        finally
+        {
+            DispatchLive(textProgress.Finish);
         }
     }
 
@@ -231,15 +289,27 @@ public partial class MainViewModel
         _ => SpeechOutputFailure.Network
     };
 
-    private void UpdateSpeechFailure(Guid id, SpeechOutputFailure failure)
+    private void UpdateSpeechFailure(Guid id, SpeechOutputFailure failure, CancellationToken cancellationToken = default)
     {
-        DispatchLive(() => ReplaceSpeechState(id, SpeechOutputState.Failed, SpeechFailureLabel(failure), true, failure));
+        DispatchLive(() =>
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                ReplaceSpeechState(id, SpeechOutputState.Failed, SpeechFailureLabel(failure), true, failure);
+            }
+        });
     }
 
-    private void UpdateSpeechState(Guid id, SpeechOutputState state)
+    private void UpdateSpeechState(Guid id, SpeechOutputState state, CancellationToken cancellationToken = default)
     {
-        DispatchLive(() => ReplaceSpeechState(id, state, SpeechLabel(state, SpeechOutputFailure.None),
-            state == SpeechOutputState.Failed));
+        DispatchLive(() =>
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                ReplaceSpeechState(id, state, SpeechLabel(state, SpeechOutputFailure.None),
+                    state == SpeechOutputState.Failed);
+            }
+        });
     }
 
     private void ReplaceSpeechState(Guid id, SpeechOutputState state, string label, bool canRetry,
@@ -257,7 +327,8 @@ public partial class MainViewModel
             SpeechOutputState = state,
             SpeechOutputFailure = failure,
             SpeechStatusLabel = label,
-            CanRetrySpeech = IsSpeechMode && canRetry
+            CanRetrySpeech = IsSpeechMode && canRetry,
+            SpeechProgress = state == SpeechOutputState.Generating ? null : segment.SpeechProgress
         };
         RetrySpeechCommand.NotifyCanExecuteChanged();
     }
@@ -318,6 +389,11 @@ public partial class MainViewModel
             {
                 cancellation.Cancel();
             }
+        }
+
+        foreach (TranscriptSegment segment in Segments)
+        {
+            segment.SpeechProgress?.Finish();
         }
     }
 
