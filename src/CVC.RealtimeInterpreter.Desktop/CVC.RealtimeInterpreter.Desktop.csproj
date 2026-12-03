@@ -5,8 +5,10 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>CVC-RealtimeInterpreter</AssemblyName>
     <RootNamespace>CVC.RealtimeInterpreter.Desktop</RootNamespace>
+    <ApplicationIcon>Resources/Branding/app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Resources/Branding/app.ico" />
     <ProjectReference Include="../CVC.RealtimeInterpreter.Core/CVC.RealtimeInterpreter.Core.csproj" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />

@@ -1,0 +1,6 @@
+App icon: Chupei Victory Church logo, selected by the user.
+Source: https://www.chupeivictory.tw/images/icon.jpg
+Retrieved: 2026-12-03
+Original: church-logo.jpg (216 x 216).
+app.ico contains 16, 24, 32, 48, 64, 128 and 256 pixel PNG frames.
+The 256 pixel frame is upscaled from the original; no artwork was redrawn.

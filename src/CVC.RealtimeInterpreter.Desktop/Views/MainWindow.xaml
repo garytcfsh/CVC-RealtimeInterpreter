@@ -5,6 +5,7 @@
     xmlns:pages="clr-namespace:CVC.RealtimeInterpreter.Desktop.Views.Pages"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     Title="CVC-RealtimeInterpreter"
+    Icon="/Resources/Branding/app.ico"
     Width="1280"
     Height="850"
     MinWidth="900"
@@ -100,6 +101,11 @@
             ShowMinimize="True"
             ShowMaximize="True"
             ShowClose="True"
-            ForceShutdown="False" />
+            ForceShutdown="False">
+            <ui:TitleBar.Icon>
+                <ui:ImageIcon
+                    Source="/Resources/Branding/app.ico" />
+            </ui:TitleBar.Icon>
+        </ui:TitleBar>
     </Grid>
 </ui:FluentWindow>
