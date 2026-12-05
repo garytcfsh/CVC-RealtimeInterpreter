@@ -155,8 +155,9 @@ public partial class MainViewModel : ObservableObject
     public string GeneralLabel => UseChinese ? "一般" : "General";
     public string AiLabel => "AI";
     public string PreviewNotice => UseChinese
-        ? "開始後，音訊會傳送至已啟用的語音辨識服務；若已啟用翻譯，辨識文字會傳送至翻譯服務；若再啟用語音生成，英文翻譯會傳送至語音生成服務並播放。在設定 → AI 不選擇模型，即不啟用該功能。音訊不會儲存；文字目前僅保留在此視窗。"
-        : "Start sends audio to the enabled speech recognition service. Recognized text goes to translation when it is enabled, and English translations are sent to speech generation and played when that is enabled too. A service with no model selected in Settings → AI is not enabled. Audio is not recorded; transcripts remain in this window.";
+        ? "開始後，音訊會傳送至已啟用的語音辨識服務；若已啟用翻譯，辨識文字會傳送至翻譯服務；若再啟用語音生成，英文翻譯會傳送至語音生成服務並播放。在設定 → AI 不選擇模型，即不啟用該功能。音訊不會儲存；文字可按「儲存文字」匯出，尚未自動存檔。"
+        : "Start sends audio to the enabled speech recognition service. Recognized text goes to translation when it is enabled, and English translations are sent to speech generation and played when that is enabled too. A service with no model selected in Settings → AI is not enabled. Audio is not recorded; use Save text to export transcripts; automatic saving is not enabled.";
+    public string SaveTranscriptLabel => UseChinese ? "儲存文字" : "Save text";
     public string ReturnToLiveLabel => UseChinese ? "返回最新句子" : "Return to live";
     public string RetrySpeechLabel => UseChinese ? "重試語音" : "Retry speech";
     public string StartLabel => UseChinese ? "開始" : "Start";
@@ -200,6 +201,7 @@ public partial class MainViewModel : ObservableObject
     {
         RefreshOptionLabels();
         RefreshAudioLabels();
+        OnPropertyChanged(nameof(SaveTranscriptLabel));
         Providers.SetLanguage(UseChinese);
 
         foreach (string name in new[]

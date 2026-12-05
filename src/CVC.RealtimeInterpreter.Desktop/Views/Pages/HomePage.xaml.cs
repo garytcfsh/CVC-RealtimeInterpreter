@@ -1,4 +1,8 @@
 using System.Windows;
+using System.IO;
+using System.Text;
+using Microsoft.Win32;
+using CVC.RealtimeInterpreter.Core.Transcripts;
 using System.Windows.Controls;
 using System.Collections.Specialized;
 using System.Windows.Threading;
@@ -67,6 +71,59 @@ public partial class HomePage : Page
     private void Mute_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         viewModel.SetMuteHeld(MuteHoldSource.Space | MuteHoldSource.Enter, false);
+    }
+
+    private async void SaveTranscript_Click(object sender, RoutedEventArgs e)
+    {
+        string text = PlainTextTranscriptExporter.Format(viewModel.Segments.ToArray());
+        string title = viewModel.SaveTranscriptLabel;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            MessageBox.Show(Window.GetWindow(this),
+                viewModel.UseChinese ? "尚無已完成的文字可儲存。" : "There is no completed text to save.", title);
+            return;
+        }
+
+        SaveFileDialog dialog = new()
+        {
+            Title = title,
+            Filter = "Text files (*.txt)|*.txt",
+            DefaultExt = ".txt",
+            AddExtension = true,
+            FileName = $"transcript-{DateTime.Now:yyyyMMdd-HHmmss}.txt"
+        };
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true)
+        {
+            return;
+        }
+
+        SaveTranscriptButton.IsEnabled = false;
+        string temporaryPath = Path.Combine(Path.GetDirectoryName(dialog.FileName)!, $".{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await File.WriteAllTextAsync(temporaryPath, text, new UTF8Encoding(true));
+            File.Move(temporaryPath, dialog.FileName, overwrite: true);
+            MessageBox.Show(Window.GetWindow(this),
+                (viewModel.UseChinese ? "文字已儲存：" : "Text saved: ") + dialog.FileName, title);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(Window.GetWindow(this),
+                (viewModel.UseChinese ? "無法儲存文字，請重試或選擇其他位置：" : "Could not save text. Retry or choose another location: ") + exception.Message,
+                title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            SaveTranscriptButton.IsEnabled = true;
+            try
+            {
+                File.Delete(temporaryPath);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Cleanup must not obscure the export result.
+            }
+        }
     }
 
     private void ReturnToLive_Click(object sender, RoutedEventArgs e)

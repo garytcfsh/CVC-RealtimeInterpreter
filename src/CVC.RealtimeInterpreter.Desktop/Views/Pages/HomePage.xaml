@@ -79,6 +79,11 @@
                     <ui:Button
                         Content="{Binding ReturnToLiveLabel}"
                         Click="ReturnToLive_Click" />
+                    <ui:Button
+                        x:Name="SaveTranscriptButton"
+                        Content="{Binding SaveTranscriptLabel}"
+                        Click="SaveTranscript_Click"
+                        Margin="8,0,0,0" />
                 </WrapPanel>
 
                 <Grid
