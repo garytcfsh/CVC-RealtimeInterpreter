@@ -70,6 +70,28 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
     public event Action<TranscriptSegment>? SegmentChanged;
     public event Action<Guid>? SegmentRemoved;
 
+    public bool TryClearHistory()
+    {
+        lock (sync)
+        {
+            if (disposed || Snapshot.IsActive)
+            {
+                return false;
+            }
+
+            ResetHistory();
+            return true;
+        }
+    }
+
+    private void ResetHistory()
+    {
+        segments.Clear();
+        translatedRevisions.Clear();
+        sequence = 0;
+        HistoryReset?.Invoke();
+    }
+
     public async Task StartAsync(ProviderConfiguration configuration)
     {
         await lifecycle.WaitAsync().ConfigureAwait(false);
@@ -101,10 +123,7 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
             {
                 if (!retainHistory)
                 {
-                    segments.Clear();
-                    translatedRevisions.Clear();
-                    sequence = 0;
-                    HistoryReset?.Invoke();
+                    ResetHistory();
                 }
 
                 pending.Clear();

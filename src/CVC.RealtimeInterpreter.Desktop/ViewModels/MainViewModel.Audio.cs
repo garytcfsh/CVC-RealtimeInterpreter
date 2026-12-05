@@ -206,7 +206,7 @@ public partial class MainViewModel
         StartAudioCommand.NotifyCanExecuteChanged();
         StopAudioCommand.NotifyCanExecuteChanged();
         LoadPreviewCommand.NotifyCanExecuteChanged();
-        ClearPreviewCommand.NotifyCanExecuteChanged();
+        ClearTranscriptCommand.NotifyCanExecuteChanged();
     }
 
     private void SignalTimer_Tick(object? sender, EventArgs e)

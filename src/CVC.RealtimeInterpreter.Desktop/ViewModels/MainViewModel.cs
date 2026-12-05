@@ -64,6 +64,7 @@ public partial class MainViewModel : ObservableObject
             () => audioOutputDeviceId);
         RefreshServiceStatus();
         InitializeLiveSession(liveSession);
+        Segments.CollectionChanged += (_, _) => ClearTranscriptCommand.NotifyCanExecuteChanged();
     }
 
     public ProviderSettingsViewModel Providers
@@ -159,6 +160,8 @@ public partial class MainViewModel : ObservableObject
         : "Start sends audio to the enabled speech recognition service. Recognized text goes to translation when it is enabled, and English translations are sent to speech generation and played when that is enabled too. A service with no model selected in Settings → AI is not enabled. Audio is not recorded; use Save text to export transcripts; automatic saving is not enabled.";
     public string SaveTranscriptLabel => UseChinese ? "儲存文字" : "Save text";
     public string ReturnToLiveLabel => UseChinese ? "返回最新句子" : "Return to live";
+    public string ClearTranscriptLabel => UseChinese ? "清除" : "Clear";
+    public string ClearTranscriptHint => UseChinese ? "停止後清除首頁逐字稿" : "Clear the Home transcript after stopping";
     public string RetrySpeechLabel => UseChinese ? "重試語音" : "Retry speech";
     public string StartLabel => UseChinese ? "開始" : "Start";
     public string StopLabel => UseChinese ? "停止" : "Stop";
@@ -207,7 +210,7 @@ public partial class MainViewModel : ObservableObject
         foreach (string name in new[]
         {
             nameof(UseChinese), nameof(CurrentPageTitle), nameof(CurrentPageInformation), nameof(HomeLabel), nameof(LiveTitle), nameof(SettingsTitle), nameof(PreviewNotice),
-            nameof(ReturnToLiveLabel), nameof(StartLabel), nameof(PageInformationLabel),
+            nameof(ReturnToLiveLabel), nameof(ClearTranscriptLabel), nameof(ClearTranscriptHint), nameof(StartLabel), nameof(PageInformationLabel),
             nameof(StopLabel),
             nameof(ThemeLabel), nameof(LanguageLabel), nameof(TextSizeLabel), nameof(VoiceLabel),
             nameof(StaleLabel), nameof(StorageLabel), nameof(ProviderNotice), nameof(SaveNotice), nameof(EmptyNotice),
@@ -423,10 +426,20 @@ public partial class MainViewModel : ObservableObject
             "讓我們一起禱告…", "Let us pray together…", false, IsCurrent: true));
     }
 
-    [RelayCommand(CanExecute = nameof(CanLoadPreview))]
-    private void ClearPreview()
+    private bool CanClearTranscript => CanLoadPreview && Segments.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanClearTranscript))]
+    private void ClearTranscript()
     {
-        Segments.Clear();
+        if (liveSession is null)
+        {
+            CancelSpeechJobs();
+            Segments.Clear();
+        }
+        else
+        {
+            liveSession.TryClearHistory();
+        }
     }
 
     private sealed class UnavailableCredentialStore : IProviderCredentialStore

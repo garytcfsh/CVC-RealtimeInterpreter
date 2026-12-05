@@ -84,6 +84,13 @@
                         Content="{Binding SaveTranscriptLabel}"
                         Click="SaveTranscript_Click"
                         Margin="8,0,0,0" />
+                    <ui:Button
+                        x:Name="ClearTranscriptButton"
+                        Content="{Binding ClearTranscriptLabel}"
+                        Command="{Binding ClearTranscriptCommand}"
+                        ToolTip="{Binding ClearTranscriptHint}"
+                        ToolTipService.ShowOnDisabled="True"
+                        Margin="8,0,0,0" />
                 </WrapPanel>
 
                 <Grid

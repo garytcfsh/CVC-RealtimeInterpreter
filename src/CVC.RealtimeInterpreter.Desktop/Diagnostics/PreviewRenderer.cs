@@ -494,6 +494,25 @@ internal static class PreviewRenderer
             {
                 throw new InvalidOperationException("Compact audio source icons must retain device details in their tooltips.");
             }
+
+            if (theme == ThemePreference.Light && size.Width == 1280 && audioState is null &&
+                serviceState is null && language == InterfaceLanguage.English)
+            {
+                Wpf.Ui.Controls.Button clear = (Wpf.Ui.Controls.Button)home.FindName("ClearTranscriptButton");
+                VerifyWithinHome(clear, home, content);
+                if (!clear.IsEnabled || clear.Command?.CanExecute(null) != true)
+                {
+                    throw new InvalidOperationException("The Home toolbar must enable Clear when stopped with transcript text.");
+                }
+
+                clear.Command.Execute(null);
+                if (viewModel.Segments.Count != 0 || clear.Command.CanExecute(null))
+                {
+                    throw new InvalidOperationException("Clear must remove transcript text and become unavailable on an empty transcript.");
+                }
+
+                viewModel.LoadPreviewCommand.Execute(null);
+            }
         }
 
         if (live && audioState == "live")

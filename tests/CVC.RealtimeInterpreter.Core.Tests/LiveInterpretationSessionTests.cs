@@ -10,6 +10,23 @@ namespace CVC.RealtimeInterpreter.Core.Tests;
 public sealed class LiveInterpretationSessionTests
 {
     [Fact]
+    public async Task Transcript_can_only_be_cleared_when_session_is_inactive()
+    {
+        await using Fixture f = await Fixture.CreateAsync();
+        await f.StartAsync();
+        Guid id = Guid.NewGuid();
+        f.Connection.Emit(new(id, 1, "待清除的文字", true, null));
+        await UntilAsync(() => f.Pairs.TryGetValue(id, out var pair) && pair.IsTranslationFinal);
+        f.Session.HistoryReset += f.Pairs.Clear;
+
+        Assert.False(f.Session.TryClearHistory());
+        Assert.Single(f.Pairs);
+        await f.Session.StopAsync();
+        Assert.True(f.Session.TryClearHistory());
+        Assert.Empty(f.Pairs);
+    }
+
+    [Fact]
     public async Task Final_source_with_previous_partial_English_is_not_ready_for_speech_until_final_translation()
     {
         await using Fixture f = await Fixture.CreateAsync();
