@@ -87,6 +87,16 @@ internal sealed class PreviewAudioBackend : IAudioInputBackend
 
 internal sealed class PreviewAudioOutputDeviceProvider : IAudioOutputDeviceProvider, IAudioOutputMuteControl
 {
+    public List<AudioOutputDevice> Devices
+    {
+        get;
+    } =
+    [
+        new(null, "Windows default / Windows 預設"),
+        new("preview-speaker", "Sample speaker / preview"),
+        new("preview-headphones", "Sample headphones / preview")
+    ];
+
     public bool IsMuted
     {
         get; set;
@@ -95,11 +105,6 @@ internal sealed class PreviewAudioOutputDeviceProvider : IAudioOutputDeviceProvi
     public Task<IReadOnlyList<AudioOutputDevice>> GetDevicesAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<AudioOutputDevice>>(
-        [
-            new(null, "Windows default / Windows 預設"),
-            new("preview-speaker", "Sample speaker / preview"),
-            new("preview-headphones", "Sample headphones / preview")
-        ]);
+        return Task.FromResult<IReadOnlyList<AudioOutputDevice>>(Devices.ToArray());
     }
 }

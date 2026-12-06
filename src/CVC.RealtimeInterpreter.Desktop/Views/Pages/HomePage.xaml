@@ -117,43 +117,58 @@
                         Margin="0,0,8,0"
                         ToolTip="{Binding InputSourceDetails}"
                         AutomationProperties.Name="{Binding InputSourceDetails}">
-                        <Grid
-                            Width="16"
-                            Height="16"
+                        <ui:Button
+                            x:Name="InputDeviceMenuButton"
+                            AutomationProperties.Name="{Binding InputLabel}"
+                            IsEnabled="{Binding CanChangeInput}"
+                            Click="AudioDeviceMenu_Click"
+                            Padding="0"
+                            BorderThickness="0"
+                            Background="Transparent"
+                            MinWidth="0"
+                            MinHeight="0"
                             Margin="0,0,4,0">
-                            <ui:SymbolIcon
-                                x:Name="InputSourceIcon"
-                                FontSize="14">
-                                <ui:SymbolIcon.Style>
-                                    <Style
-                                        TargetType="ui:SymbolIcon">
-                                        <Setter
-                                            Property="Symbol"
-                                            Value="Mic24" />
-                                        <Style.Triggers>
-                                            <DataTrigger
-                                                Binding="{Binding IsApplicationInput}"
-                                                Value="True">
-                                                <Setter
-                                                    Property="Symbol"
-                                                    Value="Apps24" />
-                                            </DataTrigger>
-                                            <DataTrigger
-                                                Binding="{Binding HasInputApplicationIcon}"
-                                                Value="True">
-                                                <Setter
-                                                    Property="Visibility"
-                                                    Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ui:SymbolIcon.Style>
-                            </ui:SymbolIcon>
-                            <Image
-                                x:Name="InputApplicationImage"
-                                Source="{Binding InputApplicationIcon}"
-                                Visibility="{Binding HasInputApplicationIcon, Converter={StaticResource BoolVisibility}}" />
-                        </Grid>
+                            <ui:Button.ContextMenu>
+                                <ContextMenu
+                                    Opened="AudioDeviceMenu_Opened" />
+                            </ui:Button.ContextMenu>
+                            <Grid
+                                Width="16"
+                                Height="16">
+                                <ui:SymbolIcon
+                                    x:Name="InputSourceIcon"
+                                    FontSize="14">
+                                    <ui:SymbolIcon.Style>
+                                        <Style
+                                            TargetType="ui:SymbolIcon">
+                                            <Setter
+                                                Property="Symbol"
+                                                Value="Mic24" />
+                                            <Style.Triggers>
+                                                <DataTrigger
+                                                    Binding="{Binding IsApplicationInput}"
+                                                    Value="True">
+                                                    <Setter
+                                                        Property="Symbol"
+                                                        Value="Apps24" />
+                                                </DataTrigger>
+                                                <DataTrigger
+                                                    Binding="{Binding HasInputApplicationIcon}"
+                                                    Value="True">
+                                                    <Setter
+                                                        Property="Visibility"
+                                                        Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:SymbolIcon.Style>
+                                </ui:SymbolIcon>
+                                <Image
+                                    x:Name="InputApplicationImage"
+                                    Source="{Binding InputApplicationIcon}"
+                                    Visibility="{Binding HasInputApplicationIcon, Converter={StaticResource BoolVisibility}}" />
+                            </Grid>
+                        </ui:Button>
                         <ui:TextBlock
                             Text="{Binding InputLevelLabel}"
                             FontSize="12" />
@@ -175,12 +190,26 @@
                         Margin="0,0,8,0"
                         ToolTip="{Binding OutputDestinationDetails}"
                         AutomationProperties.Name="{Binding OutputDestinationDetails}">
-                        <ui:SymbolIcon
-                            Symbol="Speaker224"
-                            FontSize="14"
-                            Width="16"
-                            Height="16"
-                            Margin="0,0,4,0" />
+                        <ui:Button
+                            x:Name="OutputDeviceMenuButton"
+                            AutomationProperties.Name="{Binding OutputLabel}"
+                            Click="AudioDeviceMenu_Click"
+                            Padding="0"
+                            BorderThickness="0"
+                            Background="Transparent"
+                            MinWidth="0"
+                            MinHeight="0"
+                            Margin="0,0,4,0">
+                            <ui:Button.ContextMenu>
+                                <ContextMenu
+                                    Opened="AudioDeviceMenu_Opened" />
+                            </ui:Button.ContextMenu>
+                            <ui:SymbolIcon
+                                Symbol="Speaker224"
+                                FontSize="14"
+                                Width="16"
+                                Height="16" />
+                        </ui:Button>
                         <ui:TextBlock
                             Text="{Binding OutputLevelLabel}"
                             FontSize="12" />

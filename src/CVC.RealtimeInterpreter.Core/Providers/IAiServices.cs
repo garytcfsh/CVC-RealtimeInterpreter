@@ -10,7 +10,14 @@ public sealed record TranscriptionUpdate(
     string Text,
     bool IsFinal,
     double? Confidence,
-    long? SourceOrder = null);
+    long? SourceOrder = null)
+{
+    public IReadOnlyList<string> PreviousContext { get; init; } = [];
+    internal int SourcePart
+    {
+        get; init;
+    }
+}
 
 public sealed record TranslationResult(
     Guid SegmentId,

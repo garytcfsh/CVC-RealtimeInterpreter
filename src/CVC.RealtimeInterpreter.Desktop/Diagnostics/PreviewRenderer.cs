@@ -18,6 +18,7 @@ using CVC.RealtimeInterpreter.Desktop.ViewModels;
 using CVC.RealtimeInterpreter.Desktop.Views;
 using CVC.RealtimeInterpreter.Desktop.Views.Controls;
 using Wpf.Ui.Controls;
+using MenuItem = System.Windows.Controls.MenuItem;
 
 namespace CVC.RealtimeInterpreter.Desktop.Diagnostics;
 
@@ -498,6 +499,13 @@ internal static class PreviewRenderer
             if (theme == ThemePreference.Light && size.Width == 1280 && audioState is null &&
                 serviceState is null && language == InterfaceLanguage.English)
             {
+                await VerifyHomeAudioMenuAsync((ButtonBase)home.FindName("InputDeviceMenuButton"),
+                    "New input", () => backend.Devices.Add(new("new-input", "New input")),
+                    () => viewModel.SelectedInputDevice?.Id == "new-input");
+                await VerifyHomeAudioMenuAsync((ButtonBase)home.FindName("OutputDeviceMenuButton"),
+                    "New output", () => outputDevices.Devices.Add(new("new-output", "New output")),
+                    () => viewModel.SelectedAudioOutputDevice?.Id == "new-output");
+                Console.WriteLine("PASS: Home audio menus refresh on reopen and apply the selected input and output.");
                 Wpf.Ui.Controls.Button clear = (Wpf.Ui.Controls.Button)home.FindName("ClearTranscriptButton");
                 VerifyWithinHome(clear, home, content);
                 if (!clear.IsEnabled || clear.Command?.CanExecute(null) != true)
@@ -848,6 +856,24 @@ internal static class PreviewRenderer
         }
 
         return count;
+    }
+
+    private static async Task VerifyHomeAudioMenuAsync(ButtonBase button, string newDeviceName,
+        Action addDevice, Func<bool> selected)
+    {
+        ContextMenu menu = button.ContextMenu;
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        await WaitForLiveAsync(() => menu.IsOpen && menu.Items.OfType<MenuItem>().Any(item => item.IsChecked));
+        menu.IsOpen = false;
+        addDevice();
+
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        await WaitForLiveAsync(() => menu.IsOpen &&
+            menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, newDeviceName)));
+        MenuItem device = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, newDeviceName));
+        device.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, device));
+        menu.IsOpen = false;
+        await WaitForLiveAsync(selected);
     }
 
     private static async Task WaitForLiveAsync(Func<bool> condition)

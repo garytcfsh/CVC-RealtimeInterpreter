@@ -10,6 +10,93 @@ namespace CVC.RealtimeInterpreter.Core.Tests;
 public sealed class LiveInterpretationSessionTests
 {
     [Fact]
+    public async Task Context_contains_only_three_earlier_finalized_sources_and_resets_on_new_run()
+    {
+        await using Fixture f = await Fixture.CreateAsync();
+        await f.StartAsync();
+        for (int index = 0; index < 5; index++)
+        {
+            Guid id = Guid.NewGuid();
+            f.Connection.Emit(new(id, 1, new string((char)('A' + index), 450), true, null));
+            await UntilAsync(() => f.Pairs.TryGetValue(id, out var pair) && pair.IsTranslationFinal);
+        }
+        TranscriptionUpdate request = f.Factory.Translation.Requests.Last();
+        Assert.Equal(3, request.PreviousContext.Count);
+        Assert.Equal(new string('B', 400), request.PreviousContext[0]);
+        Assert.Equal(new string('D', 400), request.PreviousContext[2]);
+
+        await f.Session.StopAsync();
+        await f.StartAsync();
+        Guid fresh = Guid.NewGuid();
+        f.Factory.Connections.Last().Emit(new(fresh, 1, "新場次。", true, null));
+        await UntilAsync(() => f.Pairs.TryGetValue(fresh, out var pair) && pair.IsTranslationFinal);
+        Assert.Empty(f.Factory.Translation.Requests.Last().PreviousContext);
+    }
+
+    [Fact]
+    public async Task Context_excludes_future_and_provisional_source_even_with_reordered_arrival()
+    {
+        await using Fixture f = await Fixture.CreateAsync();
+        await f.StartAsync();
+        Guid later = Guid.NewGuid();
+        f.Connection.Emit(new(later, 1, "後文。", true, null, 3));
+        await UntilAsync(() => f.Pairs.TryGetValue(later, out var pair) && pair.IsTranslationFinal);
+        Guid provisional = Guid.NewGuid();
+        f.Connection.Emit(new(provisional, 1, "未定稿", false, null, 1));
+        await UntilAsync(() => f.Factory.Translation.Requests.Any(item => item.SegmentId == provisional));
+        Guid current = Guid.NewGuid();
+        f.Connection.Emit(new(current, 1, "目前。", true, null, 2));
+        await UntilAsync(() => f.Pairs.TryGetValue(current, out var pair) && pair.IsTranslationFinal);
+        Assert.Empty(f.Factory.Translation.Requests.Last(item => item.SegmentId == current).PreviousContext);
+    }
+
+    [Fact]
+    public async Task History_preserving_retry_keeps_same_session_context()
+    {
+        await using Fixture f = await Fixture.CreateAsync();
+        await f.StartAsync();
+        Guid first = Guid.NewGuid();
+        f.Connection.Emit(new(first, 1, "因著信。", true, null));
+        await UntilAsync(() => f.Pairs.TryGetValue(first, out var pair) && pair.IsTranslationFinal);
+        await f.Session.StopAsync(preserveHistory: true);
+        await f.StartAsync();
+        Guid next = Guid.NewGuid();
+        f.Factory.Connections.Last().Emit(new(next, 1, "我們得救。", true, null));
+        await UntilAsync(() => f.Pairs.TryGetValue(next, out var pair) && pair.IsTranslationFinal);
+        Assert.Equal("因著信。", Assert.Single(f.Factory.Translation.Requests.Last().PreviousContext));
+    }
+
+    [Fact]
+    public async Task Semantic_buffer_keeps_English_provisional_until_joined_source_is_final()
+    {
+        await using Fixture f = await Fixture.CreateAsync(TimeSpan.FromSeconds(2));
+        await f.StartAsync();
+        Guid id = Guid.NewGuid();
+        f.Connection.Emit(new(id, 1, "神愛我們的心，我們", true, null, 1));
+        await UntilAsync(() => f.Pairs.TryGetValue(id, out var pair) && pair.English != "…");
+        Assert.False(f.Pairs[id].IsFinal);
+        Assert.False(f.Pairs[id].IsTranslationFinal);
+        f.Connection.Emit(new(Guid.NewGuid(), 1, "也知道，也信。", true, null, 2));
+        await UntilAsync(() => f.Pairs[id].IsTranslationFinal);
+        Assert.Single(f.Pairs);
+        Assert.Equal("神愛我們的心，我們 也知道，也信。", f.Pairs[id].Mandarin);
+    }
+
+    [Fact]
+    public async Task Stop_flushes_completed_recognition_without_waiting_for_semantic_deadline()
+    {
+        await using Fixture f = await Fixture.CreateAsync(TimeSpan.FromSeconds(2));
+        await f.StartAsync();
+        Guid id = Guid.NewGuid();
+        f.Connection.Emit(new(id, 1, "因著信", true, null));
+        await UntilAsync(() => f.Pairs.ContainsKey(id));
+        await f.Session.StopAsync();
+        Assert.True(f.Pairs[id].IsFinal);
+        Assert.True(f.Pairs[id].IsTranslationFinal);
+        Assert.Null(f.Session.Snapshot.Failure);
+    }
+
+    [Fact]
     public async Task Transcript_can_only_be_cleared_when_session_is_inactive()
     {
         await using Fixture f = await Fixture.CreateAsync();
@@ -99,7 +186,7 @@ public sealed class LiveInterpretationSessionTests
     [Fact]
     public async Task Without_a_translation_service_only_Mandarin_is_shown_and_nothing_is_translated()
     {
-        await using Fixture f = await Fixture.CreateAsync();
+        await using Fixture f = await Fixture.CreateAsync(TimeSpan.FromSeconds(2));
         f.Factory.WithoutTranslation = true;
         await f.StartAsync();
         Guid id = Guid.NewGuid();
@@ -356,18 +443,19 @@ public sealed class LiveInterpretationSessionTests
         public ConcurrentDictionary<Guid, TranscriptSegment> Pairs { get; } = new();
         public FakeConnection Connection => Factory.Connections.First();
 
-        private Fixture()
+        private Fixture(TimeSpan? semanticWait)
         {
             Audio = new(Backend, "mixer");
-            Session = new(Audio, Factory, new Normalizer(), TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(20));
+            Session = new(Audio, Factory, new Normalizer(), TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(20),
+                semanticWait ?? TimeSpan.Zero);
             Session.HistoryReset += Pairs.Clear;
             Session.SegmentChanged += pair => Pairs[pair.Id] = pair;
             Session.SegmentRemoved += id => Pairs.TryRemove(id, out _);
         }
 
-        public static async Task<Fixture> CreateAsync()
+        public static async Task<Fixture> CreateAsync(TimeSpan? semanticWait = null)
         {
-            Fixture fixture = new();
+            Fixture fixture = new(semanticWait);
             await fixture.Audio.RefreshAsync();
             return fixture;
         }

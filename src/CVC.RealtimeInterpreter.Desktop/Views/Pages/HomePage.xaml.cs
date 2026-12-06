@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.Win32;
 using CVC.RealtimeInterpreter.Core.Transcripts;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Collections.Specialized;
 using System.Windows.Threading;
 using System.Windows.Input;
@@ -25,6 +26,81 @@ public partial class HomePage : Page
         Unloaded += (_, _) => viewModel.Segments.CollectionChanged -= SegmentsChanged;
         Unloaded += (_, _) => viewModel.ReleaseMute();
         TranscriptScroller.ScrollChanged += TranscriptScrollChanged;
+    }
+
+    private void AudioDeviceMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { ContextMenu: { } menu } button)
+        {
+            menu.PlacementTarget = button;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+    }
+
+    private async void AudioDeviceMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        ContextMenu menu = (ContextMenu)sender;
+        bool isInput = ReferenceEquals(menu, InputDeviceMenuButton.ContextMenu);
+        MenuItem loading = new()
+        {
+            Header = viewModel.UseChinese ? "正在更新裝置…" : "Refreshing devices…",
+            IsEnabled = false
+        };
+        menu.Items.Clear();
+        menu.Items.Add(loading);
+        var refresh = isInput ? viewModel.RefreshInputsCommand : viewModel.RefreshAudioOutputsCommand;
+        await (refresh.IsRunning ? refresh.ExecutionTask! : refresh.ExecuteAsync(null));
+        if (!menu.IsOpen || !menu.Items.Contains(loading))
+        {
+            return;
+        }
+
+        menu.Items.Clear();
+        if (isInput)
+        {
+            foreach (var device in viewModel.InputDevices)
+            {
+                AddDeviceMenuItem(menu, device.Name, device.Id == viewModel.SelectedInputDevice?.Id, () =>
+                {
+                    if (viewModel.CanChangeInput)
+                    {
+                        viewModel.SelectedInputDevice = viewModel.InputDevices.FirstOrDefault(input => input.Id == device.Id);
+                    }
+                });
+            }
+        }
+        else
+        {
+            foreach (var device in viewModel.AudioOutputDevices)
+            {
+                AddDeviceMenuItem(menu, device.Name, device == viewModel.SelectedAudioOutputDevice, () =>
+                    viewModel.SelectedAudioOutputDevice = viewModel.AudioOutputDevices.FirstOrDefault(output => output.Id == device.Id),
+                    device.IsAvailable);
+            }
+        }
+
+        if (menu.Items.Count == 0)
+        {
+            menu.Items.Add(new MenuItem
+            {
+                Header = viewModel.AudioStatus,
+                IsEnabled = false
+            });
+        }
+    }
+
+    private static void AddDeviceMenuItem(ContextMenu menu, string name, bool selected, Action select, bool available = true)
+    {
+        MenuItem item = new()
+        {
+            Header = name.Replace("_", "__", StringComparison.Ordinal),
+            IsCheckable = true,
+            IsChecked = selected,
+            IsEnabled = available
+        };
+        item.Click += (_, _) => select();
+        menu.Items.Add(item);
     }
 
     private void Mute_PointerDown(object sender, MouseButtonEventArgs e)

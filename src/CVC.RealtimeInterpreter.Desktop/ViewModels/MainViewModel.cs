@@ -17,6 +17,8 @@ public partial class MainViewModel : ObservableObject
     private AppSettings settings;
     private readonly SemaphoreSlim saveGate = new(1, 1);
     private Task speechQueueTail = Task.CompletedTask;
+    private Task speechPreparationTail = Task.CompletedTask;
+    private readonly SemaphoreSlim speechPrefetchSlots = new(2, 2);
     private readonly object speechSync = new();
     private readonly HashSet<Guid> speechRequested = [];
     private readonly Dictionary<Guid, CancellationTokenSource> speechJobs = [];
@@ -202,9 +204,9 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnLanguageChanged(InterfaceLanguage value)
     {
+        OnPropertyChanged(nameof(SaveTranscriptLabel));
         RefreshOptionLabels();
         RefreshAudioLabels();
-        OnPropertyChanged(nameof(SaveTranscriptLabel));
         Providers.SetLanguage(UseChinese);
 
         foreach (string name in new[]

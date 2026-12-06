@@ -135,6 +135,18 @@ internal static class SpeechProgressDiagnostics
                 throw new InvalidOperationException("Live mute marks must persist after release and progress must retain existing word runs.");
             }
 
+            services.TranslationHandler = (update, _) => Task.FromResult(
+                new TranslationResult(update.SegmentId, update.Revision, "Next sentence.", null));
+            services.Transcription.Emit(new(Guid.NewGuid(), 1, "第二句。", true, null));
+            services.Transcription.Emit(new(Guid.NewGuid(), 1, "第三句。", true, null));
+            await UntilAsync(() => handler.Inputs.Count == 2 && viewModel.Segments.Count == 3 &&
+                viewModel.Segments[1].SpeechOutputState == SpeechOutputState.Queued);
+            await Task.Delay(100);
+            if (handler.Inputs.Count != 2 || playback.Starts != 1)
+            {
+                throw new InvalidOperationException("Prefetch must prepare the next sentence during playback, bound prepared audio, and never overlap playback.");
+            }
+
             await viewModel.StopAudioCommand.ExecuteAsync(null);
             playback.Advance(4, false); // Deliberately deliver a callback after cancellation.
             await Task.Delay(50);
@@ -183,6 +195,10 @@ internal static class SpeechProgressDiagnostics
     {
         private readonly AudioPlaybackTimeline timeline = new(100, TimeSpan.FromSeconds(4));
         private int seconds;
+        public int Starts
+        {
+            get; private set;
+        }
         public Action<AudioPlaybackProgress>? Progress
         {
             get; private set;
@@ -197,6 +213,7 @@ internal static class SpeechProgressDiagnostics
             throw new InvalidOperationException("Speech must use playback progress callbacks.");
         public async Task PlayAsync(ReadOnlyMemory<byte> audio, string? device, CancellationToken token, Action<AudioPlaybackProgress> progress)
         {
+            Starts++;
             Progress = progress;
             progress(timeline.Read(TimeSpan.Zero));
             await Task.Delay(Timeout.Infinite, token);

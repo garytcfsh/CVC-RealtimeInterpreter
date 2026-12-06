@@ -190,11 +190,13 @@ public partial class MainViewModel
 
             speechJobs[segment.Id] = cancellation;
             Task preceding = speechQueueTail;
+            Task preparation = speechPreparationTail;
+            TaskCompletionSource prepared = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            speechPreparationTail = prepared.Task;
             task = Task.Run(async () =>
             {
                 await release.Task.ConfigureAwait(false);
-                await preceding.ConfigureAwait(false);
-                await SpeakAsync(segment, cancellation.Token).ConfigureAwait(false);
+                await SpeakAsync(segment, preceding, preparation, prepared, cancellation.Token).ConfigureAwait(false);
             });
             speechQueueTail = task;
             speechTasks.Add(task);
@@ -220,15 +222,25 @@ public partial class MainViewModel
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    private async Task SpeakAsync(TranscriptSegment segment, CancellationToken cancellationToken)
+    private async Task SpeakAsync(TranscriptSegment segment, Task preceding, Task preparation,
+        TaskCompletionSource prepared, CancellationToken cancellationToken)
     {
         SpeechTextProgress textProgress = new(segment.English);
+        bool slotAcquired = false;
         try
         {
+            await preparation.ConfigureAwait(false);
+            await speechPrefetchSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            slotAcquired = true;
+            prepared.TrySetResult();
             cancellationToken.ThrowIfCancellationRequested();
             UpdateSpeechState(segment.Id, SpeechOutputState.Generating, cancellationToken);
-            await speechOutputTester!.SynthesizeAndPlayAsync(Providers.State, segment, Voice, audioOutputDeviceId,
-                cancellationToken,
+            ReadOnlyMemory<byte> audio = await speechOutputTester!.SynthesizeAsync(Providers.State, segment, Voice,
+                cancellationToken).ConfigureAwait(false);
+            UpdateSpeechState(segment.Id, SpeechOutputState.Queued, cancellationToken);
+            await preceding.ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            await speechOutputTester.PlayAsync(audio, audioOutputDeviceId, cancellationToken,
                 () => UpdateSpeechState(segment.Id, SpeechOutputState.Playing, cancellationToken),
                 progress => DispatchLive(() =>
                 {
@@ -273,6 +285,15 @@ public partial class MainViewModel
         }
         finally
         {
+            await preparation.ConfigureAwait(false);
+            prepared.TrySetResult();
+            // A failed or canceled sentence must not allow later playback to overtake its predecessor.
+            await preceding.ConfigureAwait(false);
+            if (slotAcquired)
+            {
+                speechPrefetchSlots.Release();
+            }
+
             DispatchLive(textProgress.Finish);
         }
     }

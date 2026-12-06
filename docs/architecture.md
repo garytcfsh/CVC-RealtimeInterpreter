@@ -150,6 +150,10 @@ Settings schema 2 introduced this model. **Scope decision (2026-12-01): legacy s
 
 ## Session Ownership and Data Flow
 
+The [interpretation quality spec](interpretation-quality-spec.md) adds a portable `SemanticTranscriptBuffer` between STT updates and session transcript handling whenever translation is enabled. It merges adjacent finalized transport phrases, splits complete prefixes at punctuation or selected Mandarin clause transitions, and keeps unfinished tails under distinct IDs. The fallback commits at 120 characters or 4.5 seconds from the first recognized final. The deadline does not reset when another phrase arrives. Normal completion flushes recognized text within the existing Stop timeout; cancellation/failure drops provisional content. Source-order discontinuities break the group. STT-only sessions and STT audio-file diagnostics retain their original updates. This heuristic does not establish semantic completeness.
+
+`TranscriptionUpdate.PreviousContext` carries up to three earlier finalized Mandarin segments, capped at 400 characters each, selected by source sequence under the session lock when a translation request is dequeued. It excludes provisional and future sources. Context comes from the same transcript history, so new runs clear it while history-preserving retries keep it. `OpenAiTranslationService` separates context and current source in JSON with an explicit instruction boundary; context is untrusted speech and must not be retranslated. The adapter independently bounds supplied context. No extra model call or automatic correction is introduced. Existing final-source/final-English gating prevents provisional groups from entering speech playback.
+
 Core owns the session lifecycle and coordinates:
 
 1. Capture audio from the selected source.

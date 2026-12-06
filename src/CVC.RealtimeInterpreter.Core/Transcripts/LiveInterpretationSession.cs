@@ -31,6 +31,7 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
     private readonly ITranscriptNormalizer normalizer;
     private readonly TimeSpan finalizationTimeout;
     private readonly TimeSpan reconnectDelay;
+    private readonly TimeSpan semanticWait;
     private readonly object sync = new();
     private readonly SemaphoreSlim lifecycle = new(1, 1);
     private readonly Dictionary<Guid, TranscriptSegment> segments = [];
@@ -53,13 +54,15 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
     private Task? disposal;
 
     public LiveInterpretationSession(AudioInputController audio, ILiveAiServiceFactory services,
-        ITranscriptNormalizer normalizer, TimeSpan? finalizationTimeout = null, TimeSpan? reconnectDelay = null)
+        ITranscriptNormalizer normalizer, TimeSpan? finalizationTimeout = null, TimeSpan? reconnectDelay = null,
+        TimeSpan? semanticWait = null)
     {
         this.audio = audio;
         this.services = services;
         this.normalizer = normalizer;
         this.finalizationTimeout = finalizationTimeout ?? TimeSpan.FromSeconds(5);
         this.reconnectDelay = reconnectDelay ?? TimeSpan.FromSeconds(1);
+        this.semanticWait = semanticWait ?? TimeSpan.FromMilliseconds(4500);
         audio.DataAvailable += OnAudio;
         audio.Changed += OnAudioChanged;
     }
@@ -410,7 +413,14 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
             sequenceBase = sequence;
         }
 
-        await foreach (TranscriptionUpdate update in connection.ReadUpdatesAsync(token).ConfigureAwait(false))
+        IAsyncEnumerable<TranscriptionUpdate> updates = connection.ReadUpdatesAsync(token);
+        bool assembleSentences = translationEnabled && semanticWait > TimeSpan.Zero;
+        if (assembleSentences)
+        {
+            updates = SemanticTranscriptBuffer.ReadAsync(updates, semanticWait, token);
+        }
+
+        await foreach (TranscriptionUpdate update in updates.ConfigureAwait(false))
         {
             if (string.IsNullOrWhiteSpace(update.Text))
             {
@@ -439,11 +449,13 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                     continue;
                 }
 
+                long segmentSequence = previous?.Sequence ?? (update.SourceOrder is long order
+                    ? sequenceBase + (assembleSentences ? order * SemanticTranscriptBuffer.OrderStride + update.SourcePart : order)
+                    : sequence + 1);
                 if (previous is null)
                 {
-                    long assigned = update.SourceOrder is long order ? sequenceBase + order : sequence + 1;
-                    sequence = Math.Max(sequence, assigned);
-                    foreach (TranscriptSegment old in segments.Values.Where(item => item.IsCurrent && item.Sequence < assigned).ToArray())
+                    sequence = Math.Max(sequence, segmentSequence);
+                    foreach (TranscriptSegment old in segments.Values.Where(item => item.IsCurrent && item.Sequence < segmentSequence).ToArray())
                     {
                         SetSegment(old with
                         {
@@ -452,7 +464,6 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                     }
                 }
 
-                long segmentSequence = previous?.Sequence ?? (update.SourceOrder is long sourceOrder ? sequenceBase + sourceOrder : sequence);
                 SetSegment(new(update.SegmentId, segmentSequence, update.Revision,
                     update.IsFinal ? text : text.TrimEnd('…') + "…", previous?.English ?? (translationEnabled ? "…" : string.Empty), update.IsFinal,
                     previous?.IsCurrent ?? segmentSequence == sequence));
@@ -518,6 +529,18 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                     {
                         continue;
                     }
+
+                    long sourceSequence = segments[id].Sequence;
+                    source = source with
+                    {
+                        PreviousContext = segments.Values
+                            .Where(item => item.IsFinal && item.Sequence < sourceSequence)
+                            .OrderByDescending(item => item.Sequence)
+                            .Take(3)
+                            .Reverse()
+                            .Select(item => item.Mandarin.Length > 400 ? item.Mandarin[..400] : item.Mandarin)
+                            .ToArray()
+                    };
                 }
 
                 try

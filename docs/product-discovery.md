@@ -123,6 +123,8 @@ The final goal is Mandarin audio input and English audio output, with a bilingua
 
 ## 2. Proposed Recommendations — Not Yet Decisions
 
+2026-12-05 已授權的上下文、斷句與品質驗收改善另見 [講道口譯品質規格](interpretation-quality-spec.md)。
+
 - Obtain a clean, separate mixer feed without disturbing the interpreter's headset path.
 - Validate candidate providers for each function on representative church speech for quality, latency, Mandarin with occasional English words, privacy, and operating cost. Treat confidence reporting as a bonus rather than a prerequisite.
 - Additional metadata such as confidence availability could help distinguish models; its presentation is not yet decided. Live STT must still support partial results regardless of optional confidence reporting.
