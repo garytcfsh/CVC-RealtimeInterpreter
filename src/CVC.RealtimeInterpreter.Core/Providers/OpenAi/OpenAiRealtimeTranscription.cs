@@ -10,7 +10,9 @@ public sealed class OpenAiRealtimeTranscription(Uri endpoint, string key, string
     IRealtimeTransport transport, string? prompt = ProviderCatalog.DefaultTranscriptionPrompt) : ILiveTranscriptionConnection
 {
     private readonly Channel<TranscriptionUpdate> updates = Channel.CreateBounded<TranscriptionUpdate>(256);
-    private readonly SpeechTurnDetector turns = new();
+    // Give the recognizer more audio around Mandarin clause boundaries before a forced commit.
+    private readonly SpeechTurnDetector turns = new(maximumSamples: 192000, pauseSamples: 16800,
+        preferQuietBoundary: true);
     private readonly Dictionary<string, (Guid Id, StringBuilder Text, int Revision)> items = [];
     private readonly HashSet<string> completedItems = [];
     private readonly Dictionary<string, long> sourceOrder = [];

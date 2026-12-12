@@ -15,6 +15,23 @@ namespace CVC.RealtimeInterpreter.Core.Tests;
 public sealed class OpenAiLiveProcessingTests
 {
     [Fact]
+    public void Prefer_quiet_boundary_commits_near_limit_during_a_relative_pause()
+    {
+        SpeechTurnDetector detector = new(maximumSamples: 192000, pauseSamples: 16800, preferQuietBoundary: true);
+        byte[] loud = Pcm(1200, 12000);
+        byte[] background = Pcm(1200, 300);
+        for (int index = 0; index < 109; index++)
+        {
+            Assert.Equal(SpeechTurnAction.Continue, detector.Observe(loud));
+        }
+        for (int index = 0; index < 3; index++)
+        {
+            Assert.Equal(SpeechTurnAction.Continue, detector.Observe(background));
+        }
+        Assert.Equal(SpeechTurnAction.Commit, detector.Observe(background));
+    }
+
+    [Fact]
     public void Speech_turns_commit_after_a_pause_or_four_seconds_and_clear_silence()
     {
         SpeechTurnDetector detector = new();

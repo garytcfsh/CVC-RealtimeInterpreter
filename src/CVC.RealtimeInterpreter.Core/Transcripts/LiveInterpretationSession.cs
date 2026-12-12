@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using System.Runtime.CompilerServices;
 using CVC.RealtimeInterpreter.Core.Audio;
 using CVC.RealtimeInterpreter.Core.Providers;
 
@@ -50,6 +51,7 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
     private bool translationPaused;
     private bool translationEnabled;
     private LiveAiFailure? captureFailure;
+    private string? captureFailureCode;
     private bool disposed;
     private Task? disposal;
 
@@ -62,7 +64,7 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
         this.normalizer = normalizer;
         this.finalizationTimeout = finalizationTimeout ?? TimeSpan.FromSeconds(5);
         this.reconnectDelay = reconnectDelay ?? TimeSpan.FromSeconds(1);
-        this.semanticWait = semanticWait ?? TimeSpan.FromMilliseconds(4500);
+        this.semanticWait = semanticWait ?? TimeSpan.FromSeconds(12);
         audio.DataAvailable += OnAudio;
         audio.Changed += OnAudioChanged;
     }
@@ -231,6 +233,7 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                 {
                     attempt = current;
                     captureFailure = null;
+                    captureFailureCode = null;
                 }
 
                 try
@@ -334,7 +337,8 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                         Publish(Snapshot with
                         {
                             State = LiveSessionState.Reconnecting,
-                            Failure = failure
+                            Failure = failure,
+                            FailureCode = captureFailureCode ?? (error as LiveAiException)?.DiagnosticCode
                         });
                     }
 
@@ -413,8 +417,8 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
             sequenceBase = sequence;
         }
 
-        IAsyncEnumerable<TranscriptionUpdate> updates = connection.ReadUpdatesAsync(token);
-        bool assembleSentences = translationEnabled && semanticWait > TimeSpan.Zero;
+        IAsyncEnumerable<TranscriptionUpdate> updates = ReadNormalizedUpdatesAsync(connection, token);
+        bool assembleSentences = semanticWait > TimeSpan.Zero;
         if (assembleSentences)
         {
             updates = SemanticTranscriptBuffer.ReadAsync(updates, semanticWait, token);
@@ -433,6 +437,13 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                             segments.Remove(update.SegmentId);
                             pending.Remove(update.SegmentId);
                             SegmentRemoved?.Invoke(update.SegmentId);
+                            if (empty.IsCurrent && segments.Values.MaxBy(item => item.Sequence) is { } latest)
+                            {
+                                SetSegment(latest with
+                                {
+                                    IsCurrent = true
+                                });
+                            }
                         }
                     }
                 }
@@ -440,7 +451,7 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                 continue;
             }
 
-            string text = normalizer.Normalize(update.Text);
+            string text = update.Text;
             lock (sync)
             {
                 segments.TryGetValue(update.SegmentId, out TranscriptSegment? previous);
@@ -467,21 +478,31 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
                 SetSegment(new(update.SegmentId, segmentSequence, update.Revision,
                     update.IsFinal ? text : text.TrimEnd('…') + "…", previous?.English ?? (translationEnabled ? "…" : string.Empty), update.IsFinal,
                     previous?.IsCurrent ?? segmentSequence == sequence));
-                TranscriptionUpdate normalized = update with
-                {
-                    Text = text
-                };
                 long now = Environment.TickCount64;
                 if (update.IsFinal || !partialTimes.TryGetValue(update.SegmentId, out long last) || now - last >= 700)
                 {
                     partialTimes[update.SegmentId] = now;
-                    QueueTranslation(normalized);
+                    QueueTranslation(update);
                 }
                 else if (pending.ContainsKey(update.SegmentId))
                 {
-                    pending[update.SegmentId] = normalized;
+                    pending[update.SegmentId] = update;
                 }
             }
+        }
+    }
+
+    private async IAsyncEnumerable<TranscriptionUpdate> ReadNormalizedUpdatesAsync(
+        ILiveTranscriptionConnection connection, [EnumeratorCancellation] CancellationToken token)
+    {
+        await foreach (TranscriptionUpdate update in connection.ReadUpdatesAsync(token).ConfigureAwait(false))
+        {
+            yield return string.IsNullOrWhiteSpace(update.Text)
+                ? update
+                : update with
+                {
+                    Text = normalizer.Normalize(update.Text)
+                };
         }
     }
 
@@ -665,7 +686,8 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
             {
                 if (!stopping && ReferenceEquals(channel, Volatile.Read(ref acceptingAudio)))
                 {
-                    FailCapture(LiveAiFailure.Network);
+                    FailCapture(LiveAiFailure.Network,
+                        data.Length > 48000 ? "audio_packet_too_large" : "audio_upload_queue_full");
                 }
             }
         }
@@ -679,11 +701,12 @@ public sealed class LiveInterpretationSession : IAsyncDisposable
         }
     }
 
-    private void FailCapture(LiveAiFailure failure)
+    private void FailCapture(LiveAiFailure failure, string? diagnosticCode = null)
     {
         lock (sync)
         {
             captureFailure = failure;
+            captureFailureCode = diagnosticCode;
             Volatile.Write(ref acceptingAudio, null);
             attempt?.Cancel();
         }

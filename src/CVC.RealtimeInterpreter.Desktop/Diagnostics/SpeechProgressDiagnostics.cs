@@ -69,7 +69,8 @@ internal static class SpeechProgressDiagnostics
             }
         };
         AudioInputController input = new(new PreviewAudioBackend(), settings.AudioInputDeviceId);
-        LiveInterpretationSession session = new(input, services, new Core.Platforms.Windows.TraditionalChineseNormalizer());
+        LiveInterpretationSession session = new(input, services, new Core.Platforms.Windows.TraditionalChineseNormalizer(),
+            semanticWait: TimeSpan.Zero);
         PreviewProviderCredentialStore credentials = new();
         await credentials.WriteKeyAsync(speech.Id, "synthetic-key");
         using SyntheticSpeechHandler handler = new();

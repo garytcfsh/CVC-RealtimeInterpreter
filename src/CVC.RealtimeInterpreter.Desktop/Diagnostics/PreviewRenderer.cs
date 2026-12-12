@@ -201,7 +201,8 @@ internal static class PreviewRenderer
         };
         await using AudioInputController audioInput = new(backend, settings.AudioInputDeviceId);
         await using LiveInterpretationSession? liveSession = live
-            ? new(audioInput, liveServices, new TraditionalChineseNormalizer(), reconnectDelay: TimeSpan.FromHours(1)) : null;
+            ? new(audioInput, liveServices, new TraditionalChineseNormalizer(), reconnectDelay: TimeSpan.FromHours(1),
+                semanticWait: TimeSpan.Zero) : null;
         await audioInput.RefreshAsync();
         MainViewModel viewModel = new(settings, store,
             new PreviewStorageLocations(), null, audioInput, credentials, liveSession,

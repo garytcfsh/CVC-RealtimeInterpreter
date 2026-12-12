@@ -77,9 +77,11 @@ public sealed class LiveInterpretationSessionTests
         Assert.False(f.Pairs[id].IsFinal);
         Assert.False(f.Pairs[id].IsTranslationFinal);
         f.Connection.Emit(new(Guid.NewGuid(), 1, "也知道，也信。", true, null, 2));
-        await UntilAsync(() => f.Pairs[id].IsTranslationFinal);
+        await UntilAsync(() => f.Pairs[id].Mandarin.EndsWith("…") && f.Pairs[id].Mandarin.Contains("也信"));
+        await f.Session.StopAsync();
+        Assert.True(f.Pairs[id].IsTranslationFinal);
         Assert.Single(f.Pairs);
-        Assert.Equal("神愛我們的心，我們 也知道，也信。", f.Pairs[id].Mandarin);
+        Assert.Equal("神愛我們的心，我們也知道，也信。", f.Pairs[id].Mandarin);
     }
 
     [Fact]
@@ -190,9 +192,12 @@ public sealed class LiveInterpretationSessionTests
         f.Factory.WithoutTranslation = true;
         await f.StartAsync();
         Guid id = Guid.NewGuid();
-        f.Connection.Emit(new(id, 1, "欢迎 Jesus。", true, null));
-        await UntilAsync(() => f.Pairs.TryGetValue(id, out var pair) && pair.IsFinal);
-        Assert.Equal("歡迎 Jesus。", f.Pairs[id].Mandarin);
+        f.Connection.Emit(new(id, 1, "欢迎 Jesus，神愛我們。", true, null, 1));
+        await UntilAsync(() => f.Pairs.TryGetValue(id, out var pair) && !pair.IsFinal);
+        f.Connection.Emit(new(Guid.NewGuid(), 1, "我們的心在此就顯明了。", true, null, 2));
+        await f.Session.StopAsync();
+        Assert.Single(f.Pairs);
+        Assert.Equal("歡迎 Jesus，神愛我們的心在此就顯明了。", f.Pairs[id].Mandarin);
         Assert.Equal(string.Empty, f.Pairs[id].English);
         Assert.False(f.Pairs[id].IsTranslationFinal);
         Assert.Empty(f.Factory.Translation.Requests);
@@ -379,6 +384,7 @@ public sealed class LiveInterpretationSessionTests
         }
 
         await UntilAsync(() => f.Factory.Connections.Count == 2);
+        Assert.Equal("audio_upload_queue_full", f.Session.Snapshot.FailureCode);
         reconnect.SetResult();
         await UntilAsync(() => f.Session.Snapshot.State == LiveSessionState.Running);
         Assert.Empty(f.Factory.Connections.Last().Frames);

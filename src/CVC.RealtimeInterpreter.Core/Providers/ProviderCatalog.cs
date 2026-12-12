@@ -4,7 +4,9 @@ namespace CVC.RealtimeInterpreter.Core.Providers;
 public static class ProviderCatalog
 {
     public const string DefaultTranscriptionPrompt =
-        "繁體中文教會講道、禱告、公告、聖經經文。因著信、藉著信、得救、神愛我們的心、耶和華、耶穌、恩典。保留偶爾出現的 English words。";
+        "繁體中文教會講道、禱告、公告、經文朗讀。保留偶爾出現的 English words。" +
+        "依語意加標點，完整句才加句號。錄音片段若停在句中，保留未完語句。" +
+        "講員轉入禱告、朗讀或講解時分句。因著信、藉著信、得救、神愛我們的心、耶和華、耶穌、恩典。";
 
     public const string DefaultTranslationPrompt =
         "Translate Mandarin church speech faithfully into natural American English. Preserve meaning, names, numbers, Bible references, and spoken English words. Return only the English translation. Do not invent missing content or claim official NIV wording.";
