@@ -15,6 +15,19 @@ public enum ServiceAvailability
 /// <summary>Home-page status of one service; updated in place so bindings keep their elements.</summary>
 public sealed partial class ServiceStatusCard : ObservableObject
 {
+    public ProviderCapability Role
+    {
+        get; set;
+    }
+    public string ShortTitle => Role switch
+    {
+        ProviderCapability.Stt => "STT",
+        ProviderCapability.Translation => "Translate",
+        _ => "TTS"
+    };
+
+    [ObservableProperty]
+    private string statusLabel = string.Empty;
     [ObservableProperty]
     private string title = string.Empty;
     [ObservableProperty]
@@ -26,6 +39,8 @@ public sealed partial class ServiceStatusCard : ObservableObject
 public partial class MainViewModel
 {
     private bool speechActive;
+
+    public string ModuleDragLabel => UseChinese ? "拖曳以移動模組狀態" : "Drag to move module status";
 
     public IReadOnlyList<ServiceStatusCard> ServiceStatuses
     {
@@ -64,6 +79,7 @@ public partial class MainViewModel
             ProviderCapability role = roles[index];
             ServiceAvailability availability = AvailabilityOf(role);
             ServiceStatusCard card = ServiceStatuses[index];
+            card.Role = role;
             card.Title = role switch
             {
                 ProviderCapability.Stt => UseChinese ? "語音辨識 (STT)" : "Speech recognition (STT)",
@@ -79,8 +95,10 @@ public partial class MainViewModel
                 ServiceAvailability.MissingTranslation => UseChinese ? "缺少翻譯" : "Missing translation",
                 _ => UseChinese ? "未啟用" : "Not enabled"
             };
+            card.StatusLabel = card.IsEnabled ? (UseChinese ? "已啟用" : "Enabled") : card.Text;
         }
 
+        OnPropertyChanged(nameof(ModuleDragLabel));
         bool speech = AvailabilityOf(ProviderCapability.SpeechGeneration) == ServiceAvailability.Enabled;
         if (speech != speechActive)
         {

@@ -10,7 +10,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        if (e.Args.Length > 0 && e.Args[0] is "--render-preview" or "--inspect-audio-inputs" or "--check-credential-store")
+        if (e.Args.Length > 0 && e.Args[0] is "--render-preview" or "--render-module-preview" or "--inspect-audio-inputs" or "--check-credential-store")
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
@@ -22,7 +22,11 @@ public partial class App : Application
 
             try
             {
-                if (e.Args[0] == "--render-preview")
+                if (e.Args[0] == "--render-module-preview")
+                {
+                    await PreviewRenderer.ExportModuleStatusAsync(e.Args[1]);
+                }
+                else if (e.Args[0] == "--render-preview")
                 {
                     await PreviewRenderer.ExportAsync(e.Args[1]);
                 }

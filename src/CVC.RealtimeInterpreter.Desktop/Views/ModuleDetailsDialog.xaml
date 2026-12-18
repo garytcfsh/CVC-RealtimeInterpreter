@@ -1,0 +1,76 @@
+<Window
+    x:Class="CVC.RealtimeInterpreter.Desktop.Views.ModuleDetailsDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    Width="560"
+    Height="530"
+    MinWidth="380"
+    MinHeight="360"
+    WindowStartupLocation="CenterOwner"
+    ShowInTaskbar="False"
+    Background="{DynamicResource WindowSurfaceBrush}"
+    Foreground="{DynamicResource WindowTextBrush}">
+    <Grid
+        Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition
+                Height="Auto" />
+            <RowDefinition
+                Height="*" />
+            <RowDefinition
+                Height="Auto" />
+        </Grid.RowDefinitions>
+        <ui:TextBlock
+            Text="{Binding StatusLabel}"
+            Margin="0,0,0,16" />
+        <ScrollViewer
+            Grid.Row="1"
+            VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <ui:TextBlock
+                    Text="Model"
+                    FontWeight="SemiBold" />
+                <ui:TextBlock
+                    x:Name="ModelText"
+                    TextWrapping="Wrap"
+                    Margin="0,6,0,16" />
+                <ui:TextBlock
+                    x:Name="PromptHeading"
+                    Text="Prompt"
+                    FontWeight="SemiBold" />
+                <TextBox
+                    x:Name="PromptEditor"
+                    AcceptsReturn="True"
+                    TextWrapping="Wrap"
+                    VerticalScrollBarVisibility="Auto"
+                    Height="180"
+                    Margin="0,8,0,8"
+                    AutomationProperties.Name="Prompt" />
+                <ui:TextBlock
+                    x:Name="PromptNotice"
+                    TextWrapping="Wrap"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <ui:TextBlock
+                    x:Name="ApplyNotice"
+                    Margin="0,12,0,0"
+                    TextWrapping="Wrap"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel
+            Grid.Row="2"
+            Orientation="Horizontal"
+            HorizontalAlignment="Right"
+            Margin="0,20,0,0">
+            <ui:Button
+                x:Name="SaveButton"
+                Appearance="Primary"
+                Click="Save_Click"
+                Margin="0,0,8,0" />
+            <ui:Button
+                x:Name="CloseButton"
+                IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</Window>

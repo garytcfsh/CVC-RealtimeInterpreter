@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Windows.Controls.Primitives;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Input;
@@ -35,6 +36,7 @@ public partial class MainWindow : FluentWindow
         Height = Math.Min(Height, workArea.Height);
         ApplyTheme();
         Loaded += Window_Loaded;
+        SizeChanged += ModuleStatus_SizeChanged;
         viewModel.PropertyChanged += ViewModel_PropertyChanged;
         ApplicationThemeManager.Changed += ThemeManager_Changed;
         Closing += Window_Closing;
@@ -42,6 +44,44 @@ public partial class MainWindow : FluentWindow
         PreviewKeyDown += MuteShortcut_KeyDown;
         PreviewKeyUp += MuteShortcut_KeyUp;
         Deactivated += (_, _) => viewModel.ReleaseMute();
+    }
+
+    private void ModuleStatus_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        ModuleStatusTranslation.X += e.HorizontalChange;
+        ModuleStatusTranslation.Y += e.VerticalChange;
+        ConstrainModuleStatus();
+    }
+
+    private void ModuleStatus_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ConstrainModuleStatus();
+    }
+
+    private void ConstrainModuleStatus()
+    {
+        if (ModuleStatusPanel?.Parent is not FrameworkElement host || !ModuleStatusPanel.IsArrangeValid)
+        {
+            return;
+        }
+
+        Point position = ModuleStatusPanel.TranslatePoint(new Point(), host);
+        ModuleStatusTranslation.X += Math.Clamp(position.X, 0, Math.Max(0, host.ActualWidth - ModuleStatusPanel.ActualWidth)) - position.X;
+        ModuleStatusTranslation.Y += Math.Clamp(position.Y, 0, Math.Max(0, host.ActualHeight - ModuleStatusPanel.ActualHeight)) - position.Y;
+    }
+
+    private void ModuleStatus_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ServiceStatusCard card })
+        {
+            ServiceModelViewModel? model = viewModel.Providers.Sections
+                .Single(section => section.Role == card.Role).Entries.FirstOrDefault(entry => entry.IsActive);
+            ModuleDetailsDialog dialog = new(card, model, viewModel.UseChinese)
+            {
+                Owner = Window.GetWindow(this)
+            };
+            dialog.ShowDialog();
+        }
     }
 
     private void MuteShortcut_KeyDown(object sender, KeyEventArgs e)

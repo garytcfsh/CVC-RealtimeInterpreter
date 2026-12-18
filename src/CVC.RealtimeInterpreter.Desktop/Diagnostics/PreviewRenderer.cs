@@ -25,6 +25,20 @@ namespace CVC.RealtimeInterpreter.Desktop.Diagnostics;
 /// <summary>Renders the real views with sample data, without desktop automation or user-settings access.</summary>
 internal static class PreviewRenderer
 {
+    public static async Task ExportModuleStatusAsync(string directory)
+    {
+        directory = Path.GetFullPath(directory);
+        Directory.CreateDirectory(directory);
+        foreach (ThemePreference theme in new[] { ThemePreference.Light, ThemePreference.Dark })
+        {
+            await RenderAsync(directory, theme, new Size(1280, 850), 0, InterfaceLanguage.English, 24);
+            await RenderAsync(directory, theme, new Size(900, 620), 0, InterfaceLanguage.TraditionalChinese, 24,
+                serviceState: HomeServicePreview.NotEnabled);
+            await RenderAsync(directory, theme, new Size(900, 620), 0, InterfaceLanguage.TraditionalChinese, 24,
+                serviceState: HomeServicePreview.MissingStt);
+        }
+    }
+
     private enum HomeServicePreview
     {
         NotEnabled,
@@ -419,6 +433,55 @@ internal static class PreviewRenderer
         if (page == 0)
         {
             HomePage home = (HomePage)pageProvider.GetPage(typeof(HomePage))!;
+            Border statusPanel = (Border)window.FindName("ModuleStatusPanel");
+            Thumb statusHandle = FindVisuals<Thumb>(statusPanel).Single();
+            TranslateTransform statusOffset = (TranslateTransform)statusPanel.RenderTransform;
+            statusHandle.RaiseEvent(new DragDeltaEventArgs(-10000, -10000));
+            Point statusPosition = statusPanel.TranslatePoint(new Point(), (UIElement)statusPanel.Parent);
+            if (statusPosition.X < -1 || statusPosition.Y < -1 ||
+                statusPosition.Y > 1 ||
+                FindVisuals<Wpf.Ui.Controls.Button>(statusPanel).Count() != 3)
+            {
+                throw new InvalidOperationException("The three module buttons must remain accessible after dragging.");
+            }
+
+            statusOffset.X = 0;
+            statusOffset.Y = 0;
+            if (theme == ThemePreference.Light && size.Width == 1280 && audioState is null && serviceState is null && !speechProgressPreview)
+            {
+                ServiceModelViewModel entry = viewModel.Providers.Sections.SelectMany(section => section.Entries)
+                    .First(item => item.IsActive && item.SupportsPrompt);
+                ServiceStatusCard card = viewModel.ServiceStatuses.Single(item => item.Role == entry.Role);
+                string originalPrompt = entry.Prompt;
+                ModuleDetailsDialog dialog = new(card, entry, false);
+                ((System.Windows.Controls.TextBox)dialog.FindName("PromptEditor")).Text = "Preview prompt edit";
+                _ = dialog.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+                {
+                    RenderTargetBitmap bitmap = new((int)dialog.ActualWidth, (int)dialog.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(dialog);
+                    PngBitmapEncoder encoder = new();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using FileStream stream = File.Create(Path.Combine(directory, "module-details.png"));
+                    encoder.Save(stream);
+                    ((Wpf.Ui.Controls.Button)dialog.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                });
+                dialog.ShowDialog();
+                if (viewModel.Providers.State.SectionFor(entry.Role).Active?.Prompt != "Preview prompt edit")
+                {
+                    throw new InvalidOperationException("Saving a Home prompt must update the selected AI model.");
+                }
+
+                entry.Prompt = originalPrompt;
+                ModuleDetailsDialog emptyDialog = new(card, null, false);
+                if (((System.Windows.Controls.TextBox)emptyDialog.FindName("PromptEditor")).IsEnabled ||
+                    ((Wpf.Ui.Controls.Button)emptyDialog.FindName("SaveButton")).IsEnabled)
+                {
+                    throw new InvalidOperationException("An unselected model must not allow prompt editing.");
+                }
+
+                emptyDialog.Close();
+            }
+
             if (speechProgressPreview)
             {
                 SpeechTextBlock text = FindVisuals<SpeechTextBlock>(home).First();
